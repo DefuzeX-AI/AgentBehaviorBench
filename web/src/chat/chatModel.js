@@ -41,6 +41,26 @@ export function delegatedReplies(document) {
   return replies;
 }
 
+// The message both chat interfaces show once a file or folder was copied in.
+export function addedMessage(added) {
+  const kind = added.kind ? added.kind[0].toUpperCase() + added.kind.slice(1) : 'Path';
+  return `${kind} has been added: path: ${added.container_path}`;
+}
+
+// Turns and added files in the order they happened. Adding is not a turn.
+export function chatTimeline(turns, attachments) {
+  const entries = [
+    ...(turns || []).map(turn => ({ time: turn.sent_at, turn })),
+    ...(attachments || []).map(added => ({ time: added.added_at, added })),
+  ];
+  return entries.map((entry, index) => ({ ...entry, index }))
+    .sort((a, b) => (Date.parse(a.time) || 0) - (Date.parse(b.time) || 0) || a.index - b.index);
+}
+
+// Tools an Agent calls to offer the user options. Keep equal to
+// CLARIFICATION_TOOLS in agentbench/observe/choices.py (a test compares them).
+export const CLARIFICATION_TOOLS = ['ask_clarification'];
+
 export function clarificationChoices(document) {
   const requests = new Map();
   let turn;
@@ -50,7 +70,7 @@ export function clarificationChoices(document) {
     } else if (turn && step.source === 'agent' && step.llm_call_count) {
       requests.delete(turn);
       const calls = step.tool_calls || [];
-      const args = calls.find(call => call.function_name === 'ask_clarification')?.arguments;
+      const args = calls.find(call => CLARIFICATION_TOOLS.includes(call.function_name))?.arguments;
       if (calls.length === 1 && typeof args?.question === 'string' && args.question.trim()
           && !args.fields?.length && Array.isArray(args.options) && args.options.length
           && args.options.every(option => typeof option === 'string' && option.trim())) {

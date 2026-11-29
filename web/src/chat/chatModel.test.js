@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clarificationChoices, delegatedReplies, flattenTrajectory, ownerUnknown, parseComposer, recordSources, stepKind, stepSummary, trajectoryStats } from './chatModel.js';
+import { addedMessage, chatTimeline, clarificationChoices, delegatedReplies, flattenTrajectory, ownerUnknown, parseComposer, recordSources, stepKind, stepSummary, trajectoryStats } from './chatModel.js';
 
 test('late subagent text follows the delegation back to its original mailbox turn', () => {
   const user = n => ({ source: 'user', extra: { abb: { evidence: [{ file: 'steps/000' + n + '/input.json' }] } } });
@@ -73,4 +73,12 @@ test('a step and a tool call name the records that hold them', () => {
 test('a mark summary names the step briefly', () => {
   assert.deepEqual(stepSummary({ step_id: 3, source: 'agent', message: 'a\n\nb' }), { step_id: 3, source: 'agent', summary: 'a b' });
   assert.equal(stepSummary({ step_id: 4, source: 'agent', message: '', tool_calls: [{ function_name: 'exec' }] }).summary, 'exec');
+});
+
+test('added files sit between turns in time order and read the same as in the terminal', () => {
+  const turns = [{ turn: 1, sent_at: '2026-11-29T10:00:00Z' }, { turn: 2, sent_at: '2026-11-29T10:05:00Z' }];
+  const added = { kind: 'folder', container_path: '/opt/agent/home/data', added_at: '2026-11-29T10:01:00Z' };
+  assert.deepEqual(chatTimeline(turns, [added]).map(entry => entry.turn?.turn ?? 'added'), [1, 'added', 2]);
+  assert.deepEqual(chatTimeline(turns, undefined).map(entry => entry.turn.turn), [1, 2]);
+  assert.equal(addedMessage(added), 'Folder has been added: path: /opt/agent/home/data');
 });

@@ -55,6 +55,7 @@ from .policy import DockerPolicy, EgressSettings
 from .session import DockerSession
 from .resources import ResourceRegistry
 from . import ownership, reaper
+from .copy_in import copy_into
 from .worker_build import worker_build_context
 
 
@@ -415,6 +416,7 @@ class DockerRuntime:
                 control=self.control,
                 default_timeout=self._timeout_override or config.timeout_sec,
                 runtime_error_checker=trace_state.check_persistence if trace_state is not None else None,
+                copy_in=lambda source, name=agent_name: copy_into(self._commands, name, source),
                 trace_checkpoint=(
                     trace_state.checkpoint
                     if interception is not None

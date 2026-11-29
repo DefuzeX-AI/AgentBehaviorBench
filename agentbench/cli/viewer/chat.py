@@ -2,8 +2,10 @@
 
 The page is the built viewer (web/dist) with two injected meta tags: the chat
 API base and a per-process control token. Reads follow the viewer's
-same-origin rule; every command (send, end, mark) additionally needs the
-Origin header and the token, as Suite control commands do.
+same-origin rule; every command (send, end, mark, add files) additionally
+needs the Origin header and the token, as Suite control commands do. Added
+files are uploaded one raw body at a time and staged on the host before they
+are copied into the Agent container.
 """
 from __future__ import annotations
 
@@ -14,7 +16,7 @@ import threading
 from html import escape
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from .control import local_origin, read_command
 from .server import DEFAULT_HOST, DEFAULT_PORT, WEB_ROOT, ViewerHTTPServer, _static_path, require_viewer_assets
@@ -59,7 +61,11 @@ def build_chat_handler(controller, token):
             if not secrets.compare_digest(self.headers.get("X-ABB-Control-Token", ""), token):
                 return self._json({"error": "Invalid control credential"}, HTTPStatus.FORBIDDEN)
             try:
+                if path == API + "/uploads":
+                    return self._upload()
                 payload = read_command(self.headers, self.rfile)
+                if path == API + "/uploads/commit":
+                    return self._json(controller.commit(payload.get("upload")), HTTPStatus.CREATED)
                 if path == API + "/turns":
                     if "input" not in payload:
                         raise ValueError("A turn needs an input")
@@ -80,6 +86,27 @@ def build_chat_handler(controller, token):
             except RuntimeError as exc:
                 return self._json({"error": str(exc)}, HTTPStatus.CONFLICT)
             return self._json({"error": "Unknown chat command"}, HTTPStatus.NOT_FOUND)
+
+        def _upload(self):
+            """Stage one raw file body; the query names its upload batch and relative path."""
+            if self.headers.get("Transfer-Encoding"):
+                raise ValueError("Transfer encoding is not supported")
+            if self.headers.get("Content-Type", "").split(";", 1)[0].strip() != "application/octet-stream":
+                raise ValueError("Expected application/octet-stream")
+            try:
+                size = int(self.headers.get("Content-Length", ""))
+            except ValueError as exc:
+                raise ValueError("A valid Content-Length is required") from exc
+            if size < 0:
+                raise ValueError("A valid Content-Length is required")
+            query = parse_qs(urlparse(self.path).query)
+            try:
+                controller.upload((query.get("upload") or [""])[0], (query.get("path") or [""])[0], self.rfile, size)
+            except BaseException:
+                # The rest of a refused body is never read; do not reuse the connection.
+                self.close_connection = True
+                raise
+            return self._json({"ok": True}, HTTPStatus.CREATED)
 
         def _page(self):
             index = WEB_ROOT / "index.html"

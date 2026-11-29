@@ -9,6 +9,9 @@ at a time, matching the Agent session's own sequential contract.
 from __future__ import annotations
 
 import json
+import re
+import shutil
+import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,6 +20,17 @@ from agentbench.trajectory.atif import marks
 from .chat import ChatSession
 
 PHASES = ("starting", "ready", "busy", "stopped", "ending", "ended")
+UPLOAD_ID = re.compile(r"[0-9a-f-]{8,64}")
+_UNSAFE_PART = re.compile(r'[\x00-\x1f<>:"|?*\\]')
+
+
+def upload_parts(relative):
+    """The segments of an uploaded file's relative path; unsafe paths are refused."""
+    parts = str(relative or "").split("/")
+    if not parts or any(not part or part in (".", "..") or _UNSAFE_PART.search(part) or len(part) > 255
+                        for part in parts):
+        raise ValueError(f"Unsafe upload path: {relative!r}")
+    return parts
 
 
 def _now():
@@ -36,6 +50,7 @@ class ChatController:
         self.ended = threading.Event()
         self._preview = preview
         self._cached = (None, None)
+        self._uploads = {}  # upload ID -> [staging directory, bytes received]
 
     @property
     def directory(self):
@@ -86,6 +101,58 @@ class ChatController:
                 else:
                     self.phase = "ready"
 
+    # -- added files ---------------------------------------------------------
+    def upload(self, upload_id, relative, stream, size):
+        """Stage one file the page sends; ``commit`` copies the batch into the Agent."""
+        from agentbench.runtime.docker.copy_in import MAX_ADD_BYTES
+        if not UPLOAD_ID.fullmatch(str(upload_id or "")):
+            raise ValueError("Invalid upload ID")
+        parts = upload_parts(relative)
+        with self.lock:
+            if self.phase not in ("ready", "busy"):
+                raise RuntimeError(f"Files cannot be added while the chat is {self.phase}")
+            staged = self._uploads.get(upload_id)
+            if staged is None:
+                staged = self._uploads[upload_id] = [Path(tempfile.mkdtemp(prefix="abb-chat-upload-")), 0]
+            if staged[1] + size > MAX_ADD_BYTES:
+                raise ValueError(f"An upload may hold at most {MAX_ADD_BYTES} bytes")
+            staged[1] += size
+        target = staged[0].joinpath(*parts)
+        if target.exists():
+            raise ValueError(f"Already uploaded: {relative}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        remaining = size
+        with target.open("wb") as handle:
+            while remaining:
+                chunk = stream.read(min(remaining, 1 << 20))
+                if not chunk:
+                    raise ValueError("The upload ended early")
+                handle.write(chunk)
+                remaining -= len(chunk)
+
+    def commit(self, upload_id):
+        """Copy one staged file or folder into the Agent container and drop the staging copy."""
+        with self.lock:
+            staged = self._uploads.pop(str(upload_id or ""), None)
+            if staged is None:
+                raise KeyError(upload_id)
+            if self.phase not in ("ready", "busy"):
+                shutil.rmtree(staged[0], ignore_errors=True)
+                raise RuntimeError(f"Files cannot be added while the chat is {self.phase}")
+        try:
+            entries = list(staged[0].iterdir())
+            if len(entries) != 1:
+                raise ValueError("An upload must hold exactly one file or folder")
+            return self.chat.add_path(entries[0])
+        finally:
+            shutil.rmtree(staged[0], ignore_errors=True)
+
+    def _drop_uploads(self):
+        with self.lock:
+            uploads, self._uploads = list(self._uploads.values()), {}
+        for directory, _ in uploads:
+            shutil.rmtree(directory, ignore_errors=True)
+
     def raw(self, number):
         """Recorded request, input and result of one turn, as saved."""
         directory = self.chat.directory / "steps" / f"{int(number):04d}"
@@ -115,6 +182,7 @@ class ChatController:
             self.ended.wait()
 
     def _close(self, status):
+        self._drop_uploads()
         error = "Ended while the Agent was answering" if status == "interrupted" else None
         try:
             run = self.chat.close(status, error)
@@ -132,6 +200,7 @@ class ChatController:
                     "run_id": self.chat.directory.name if self.chat.directory else None,
                     "directory": str(self.chat.directory) if self.chat.directory else None,
                     "turns": [dict(turn) for turn in self.turns],
+                    "attachments": [dict(item) for item in (self.chat.run or {}).get("attachments") or ()],
                     "result": {key: run.get(key) for key in ("status", "error", "atif", "failed_turns")} if run else None,
                     "trajectory_path": self._saved_trajectory() if self.phase == "ended" else None}
 

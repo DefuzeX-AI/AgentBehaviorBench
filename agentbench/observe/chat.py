@@ -8,10 +8,12 @@ is derived after the container stops and host trace validation ran.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,8 +24,13 @@ from agentbench.runtime.source import prepare_agent_source
 from .store import TraceStore, atomic_json, summarize
 
 EXIT_COMMANDS = frozenset({"/exit", "/quit"})
+ADD_USAGE = "Usage: /add file <absolute path>  (a file or a folder)"
 # The worker closes the Agent session (ACP processes, OTel export) after the end marker.
 SHUTDOWN_SECONDS = 120
+# OTel batches are exported every few seconds, so a turn's last spans can reach
+# the host after its result. Wait this long for them before reading options.
+TRACE_SETTLE_SECONDS = 20.0
+PREVIEW_RETRY_SECONDS = 2.0
 
 
 class ChatError(RuntimeError):
@@ -135,6 +142,46 @@ class ChatSession:
                            "directory": folder.relative_to(self.directory).as_posix()})
         return result
 
+    def add_path(self, source):
+        """Copy a host file or folder into the Agent container; not a turn.
+
+        Adding is a system action, so it never enters the trajectory. run.json
+        lists what was added, so a reader can tell which files the Agent had.
+        """
+        if self.session is None:
+            raise RuntimeError("The chat has not started")
+        added = self.session.add_path(source).as_dict()
+        added["added_at"] = datetime.now(timezone.utc).isoformat()
+        self.run.setdefault("attachments", []).append(added)
+        atomic_json(self.directory / "run.json", self.run)
+        return added
+
+    def offered_choice(self, number, *, preview=None, settle=TRACE_SETTLE_SECONDS, clock=time.monotonic):
+        """The options the Agent offered at the end of ``number``, else None.
+
+        Reads the live trajectory preview, as the chat page does. Agents that
+        export a trace are given ``settle`` seconds for the turn's last spans.
+        """
+        from .choices import clarification_choices, turn_settled
+        if preview is None:
+            from agentbench.trajectory.atif.attempt import preview
+        manifest = tomllib.loads((Path(self.agent.path) / "agent.toml").read_text(encoding="utf-8"))
+        start = clock()
+        deadline = start + (settle if manifest.get("otel") else 0)
+        # A preview fails when evidence is appended while it is read; try again.
+        retry_until = max(deadline, start + PREVIEW_RETRY_SECONDS)
+        while True:
+            try:
+                document, _ = preview(self.directory, run={**self.run, "status": "running"})
+            except Exception:
+                if clock() >= retry_until:
+                    raise
+                time.sleep(self.poll)
+                continue
+            if turn_settled(document, number) or clock() >= deadline:
+                return clarification_choices(document).get(number)
+            time.sleep(self.poll)
+
     def close(self, status="succeeded", error=None):
         """Stop the container, validate traces, derive ATIF and save run.json."""
         run = self.run
@@ -210,17 +257,59 @@ def _text(value):
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
 
 
-def run_chat(agent, *, output, environ, timeout=None, read=input, write=print, session_factory=ChatSession):
-    """Converse until /exit, end of input or Ctrl+C; return the saved run status."""
+def parse_add(text):
+    """The path of an ``/add file|folder <path>`` command, '' when malformed, else None."""
+    words = text.strip().split(None, 2)
+    if not words or words[0] != "/add":
+        return None
+    if len(words) < 3 or words[1] not in ("file", "folder"):
+        return ""
+    return words[2].strip().strip('"').strip("'")
+
+
+def added_message(added):
+    return f"{added['kind'].capitalize()} has been added: path: {added['container_path']}"
+
+
+def _add(chat, path):
+    """The message to show for one /add command."""
+    try:
+        return added_message(chat.add_path(path))
+    except Exception as exc:  # noqa: BLE001 - the chat goes on without the file
+        return f"Could not add {path}: {exc}"
+
+
+def _offered(chat, number, write, waiting):
+    """Options offered in a turn; a failed lookup only loses the options."""
+    try:
+        with waiting("Checking for options"):
+            return chat.offered_choice(number)
+    except Exception as exc:  # noqa: BLE001 - the chat goes on with free text
+        write(f"(Could not read offered options: {type(exc).__name__}: {exc})")
+        return None
+
+
+def run_chat(agent, *, output, environ, timeout=None, read=input, write=print, session_factory=ChatSession,
+             choose=None, waiting=None):
+    """Converse until /exit, end of input or Ctrl+C; return the saved run status.
+
+    With ``choose``, options the Agent offers at the end of a turn are passed
+    to ``choose(choice, read=..., write=...)``, which returns the next input.
+    ``waiting(label)`` is a context manager shown while the Agent answers and
+    while offered options are looked up.
+    """
+    waiting = waiting or (lambda label: contextlib.nullcontext())
     chat = session_factory(agent, output=output, environ=environ, timeout=timeout)
     write(f"Starting {agent.agent_id}; the first image build can take several minutes.")
     status, error = "succeeded", None
+    choice = None
     try:
         directory = chat.start()
-        write(f"Run: {directory.name}\nChatting with {agent.agent_id}. Type /exit to end.")
+        write(f"Run: {directory.name}\nChatting with {agent.agent_id}. Type /exit to end; "
+              "/add file <absolute path> copies a file or folder into the Agent container.")
         while True:
             try:
-                text = read("You: ")
+                text = choose(choice, read=read, write=write) if choice is not None else read("You: ")
             except (EOFError, KeyboardInterrupt):
                 write("")
                 break
@@ -228,9 +317,23 @@ def run_chat(agent, *, output, environ, timeout=None, read=input, write=print, s
                 break
             if not text.strip():
                 continue
-            result = chat.send(text)
+            path = parse_add(text)
+            if path is not None:
+                # Adding is not a turn: offered options stay open for the next answer.
+                if not path:
+                    write(ADD_USAGE)
+                    continue
+                with waiting("Adding"):
+                    message = _add(chat, path)
+                write(message)
+                continue
+            choice = None
+            with waiting(f"Waiting for {agent.agent_id}"):
+                result = chat.send(text)
             if result.get("status") == "succeeded":
                 write(f"{agent.agent_id}: {_text(result.get('output'))}")
+                if choose is not None:
+                    choice = _offered(chat, len(chat.turns), write, waiting)
                 continue
             write(f"[turn failed: {result.get('status')}] {result.get('error', 'unknown error')}")
             if result.get("session_usable") is False:

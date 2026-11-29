@@ -26,12 +26,14 @@ class DockerSession:
         control: RunControl | None = None,
         default_timeout: float = 2400,
         runtime_error_checker: Callable[[], None] | None = None,
+        copy_in: Callable[[object], object] | None = None,
     ) -> None:
         self._process = process
         self._stdout: deque[str] = deque(maxlen=100)
         self._stderr: deque[str] = deque(maxlen=100)
         self._log_lock = threading.Lock()
         self._close_callback = close_callback
+        self._copy_in = copy_in
         self._trace_checkpoint = trace_checkpoint
         self._trace_validator = trace_validator
         self._closed = False
@@ -103,6 +105,14 @@ class DockerSession:
     def validate_trace(self, checkpoint: object) -> None:
         if self._trace_validator:
             self._trace_validator(checkpoint)
+
+    def add_path(self, source):
+        """Copy a host file or folder into the running Agent container."""
+        if self._copy_in is None:
+            raise RuntimeError("This Agent container does not accept added files")
+        if self.returncode is not None:
+            raise RuntimeError("The Agent container has stopped")
+        return self._copy_in(source)
 
     def close(self) -> None:
         with self._close_lock:

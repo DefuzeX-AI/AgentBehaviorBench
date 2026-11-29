@@ -1,14 +1,15 @@
 import { App as AntApp, Button, Checkbox, Dropdown, Empty, Input, Modal, Popconfirm, Spin, Tag, Tooltip, Typography } from 'antd';
 import {
   ArrowsAltOutlined, CodeOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, DownOutlined, FlagFilled,
-  FolderOutlined, InfoCircleOutlined, MessageOutlined, PoweroffOutlined, QuestionCircleOutlined, RightOutlined,
+  FileAddOutlined, FolderAddOutlined, FolderOutlined, InfoCircleOutlined, MessageOutlined, PaperClipOutlined, PlusOutlined,
+  PoweroffOutlined, QuestionCircleOutlined, RightOutlined,
   RobotOutlined, SendOutlined, SettingOutlined, UserOutlined,
 } from '@ant-design/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import ReplayMessage from '../cases/ReplayMessage.jsx';
 import useLiveJson from '../useLiveJson.js';
 import {
-  clarificationChoices, delegatedReplies, flattenTrajectory, formatDateTime, formatTime, ownerUnknown, parseComposer, PHASE_LABELS, recordSources, SOURCE_TITLES,
+  addedMessage, chatTimeline, clarificationChoices, delegatedReplies, flattenTrajectory, formatDateTime, formatTime, ownerUnknown, parseComposer, PHASE_LABELS, recordSources, SOURCE_TITLES,
   STEP_TITLES, stepKind, stepMarks, stepSummary, trajectoryStats,
 } from './chatModel.js';
 import './chat.css';
@@ -24,6 +25,11 @@ function useCommand(api, token) {
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     return data;
   };
+}
+
+function uploadId() {
+  if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
+  return Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
 }
 
 function RawData({ load, dark }) {
@@ -58,7 +64,7 @@ function AgentReply({ output, request, delegated, awaitingChoice, disabled, onCh
   </div>;
 }
 
-function Conversation({ state, trajectory, api, onSend, sending }) {
+function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding }) {
   const [text, setText] = useState('');
   const [json, setJson] = useState(false);
   const [error, setError] = useState('');
@@ -66,14 +72,23 @@ function Conversation({ state, trajectory, api, onSend, sending }) {
   const choices = useMemo(() => clarificationChoices(trajectory?.document), [trajectory?.document]);
   const replies = useMemo(() => delegatedReplies(trajectory?.document), [trajectory?.document]);
   const bottom = useRef(null);
+  const fileInput = useRef(null);
+  const folderInput = useRef(null);
   const followReplies = useRef(true);
   const turns = state?.turns || [];
   const canSend = state?.phase === 'ready' && !sending;
+  const canAdd = ['ready', 'busy'].includes(state?.phase) && !adding;
+  const timeline = chatTimeline(turns, state?.attachments);
+  const picked = folder => async event => {
+    const files = [...event.target.files];
+    event.target.value = '';
+    if (await onAdd(files, folder)) followReplies.current = true;
+  };
   // Scroll only the message list; scrollIntoView would also move the page.
   useEffect(() => {
     const list = bottom.current?.parentElement;
     if (list && followReplies.current) list.scrollTop = list.scrollHeight;
-  }, [turns.length, turns.at(-1)?.status, replies]);
+  }, [turns.length, turns.at(-1)?.status, replies, timeline.length]);
   const loadRaw = turn => async () => {
     const response = await fetch(`${api}/turns/${turn}/raw`, { cache: 'no-store' });
     if (!response.ok) throw new Error(`Record unavailable (HTTP ${response.status})`);
@@ -93,7 +108,9 @@ function Conversation({ state, trajectory, api, onSend, sending }) {
       followReplies.current = list.scrollHeight - list.clientHeight - list.scrollTop < 40;
     }}>
       {!turns.length && <div className="chat-empty">The Agent is running. Send a message to start the conversation.</div>}
-      {turns.map(turn => <div className="chat-turn" key={turn.turn}>
+      {timeline.map(({ turn, added }) => added ? <div className="chat-notice" key={`added-${added.added_at}-${added.container_path}`}>
+        <PaperClipOutlined /><span>{addedMessage(added)}</span><time>{formatTime(added.added_at)}</time>
+      </div> : <div className="chat-turn" key={turn.turn}>
         <div className="chat-user">
           <div className="chat-bubble">
             <div className="chat-bubble-head"><UserOutlined /><strong>You</strong><time>{formatTime(turn.sent_at)}</time></div>
@@ -130,6 +147,17 @@ function Conversation({ state, trajectory, api, onSend, sending }) {
         onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (canSend) send(); } }} />
       {error && <div className="chat-composer-error">{error}</div>}
       <div className="chat-composer-bar">
+        <Dropdown disabled={!canAdd} trigger={['click']} menu={{
+          items: [{ key: 'files', icon: <FileAddOutlined />, label: 'Add files' },
+            { key: 'folder', icon: <FolderAddOutlined />, label: 'Add a folder' }],
+          onClick: ({ key }) => (key === 'folder' ? folderInput : fileInput).current?.click(),
+        }}>
+          <Tooltip title="Copy files or a folder into the Agent container under /opt/agent/home. Not a turn; it is not recorded in the trajectory.">
+            <Button className="chat-add" shape="circle" icon={<PlusOutlined />} loading={adding} aria-label="Add files or a folder" />
+          </Tooltip>
+        </Dropdown>
+        <input ref={fileInput} type="file" multiple hidden onChange={picked(false)} />
+        <input ref={folderInput} type="file" webkitdirectory="" hidden onChange={picked(true)} />
         <Tooltip title="Enter sends, Shift+Enter adds a line. Each message is one turn in the same Agent session."><QuestionCircleOutlined /></Tooltip>
         <Checkbox checked={json} onChange={event => setJson(event.target.checked)}>JSON input</Checkbox>
         <Button className="chat-send" icon={<SendOutlined />} disabled={!canSend || !text.trim()} loading={sending} onClick={send}>Send</Button>
@@ -279,6 +307,7 @@ function ChatPage({ api, token }) {
   const state = useLiveJson(`${api}/state`, revision).data;
   const trajectory = useLiveJson(`${api}/trajectory`, revision).data;
   const [sending, setSending] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [marking, setMarking] = useState(null);
   const [reason, setReason] = useState('');
   const [width, setWidth] = useState(58);
@@ -299,6 +328,27 @@ function ChatPage({ api, token }) {
     try { await command('/turns', { input: value }); refresh(); return true; }
     catch (error) { message.error(error.message); return false; }
     finally { setSending(false); }
+  };
+  // Each chosen file, or the chosen folder as a whole, is one upload batch.
+  const add = async (files, folder) => {
+    if (!files.length) { message.warning(folder ? 'The folder holds no files' : 'No file was chosen'); return false; }
+    setAdding(true);
+    try {
+      for (const batch of folder ? [files] : files.map(file => [file])) {
+        const upload = uploadId();
+        for (const file of batch) {
+          const path = encodeURIComponent(folder ? file.webkitRelativePath : file.name);
+          const response = await fetch(`${api}/uploads?upload=${upload}&path=${path}`, {
+            method: 'POST', cache: 'no-store', body: file,
+            headers: { 'Content-Type': 'application/octet-stream', 'X-ABB-Control-Token': token },
+          });
+          if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `HTTP ${response.status}`);
+        }
+        message.success(addedMessage(await command('/uploads/commit', { upload })));
+      }
+      return true;
+    } catch (error) { message.error(`Could not add: ${error.message}`); return false; }
+    finally { setAdding(false); refresh(); }
   };
   const end = async () => {
     try { await command('/end'); refresh(); } catch (error) { message.error(error.message); }
@@ -327,7 +377,7 @@ function ChatPage({ api, token }) {
   };
 
   return <div className="chat-layout" style={{ gridTemplateColumns: `${width}% 8px minmax(0, 1fr)` }}>
-    <Conversation state={state} trajectory={trajectory} api={api} onSend={send} sending={sending} />
+    <Conversation state={state} trajectory={trajectory} api={api} onSend={send} sending={sending} onAdd={add} adding={adding} />
     <div className="chat-divider" onMouseDown={drag} role="separator" aria-orientation="vertical" />
     <Workbench state={state} trajectory={trajectory} onEnd={end} onShowPaths={showPaths} onUnmark={unmark}
       onMark={row => { setMarking(row); setReason(''); }} />

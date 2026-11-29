@@ -46,8 +46,11 @@ def execute(args):
         return 1
     if args.view:
         return chat_in_page(agent, args, environ)
+    from agentbench.cli.terminal_ui.choice_prompt import ask_choice
+    from agentbench.cli.terminal_ui.loading import loading_line
     from agentbench.observe.chat import run_chat
-    run = run_chat(agent, output=args.output, environ=environ, timeout=args.timeout)
+    run = run_chat(agent, output=args.output, environ=environ, timeout=args.timeout,
+                   choose=ask_choice, waiting=loading_line)
     return 0 if run is not None and run["status"] == "succeeded" else 1
 
 
