@@ -47,6 +47,28 @@ export function addedMessage(added) {
   return `${kind} has been added: path: ${added.container_path}`;
 }
 
+// A pasted screenshot is usually just "image.png"; name it by the paste time instead.
+const IMAGE_EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/bmp': 'bmp', 'image/svg+xml': 'svg' };
+export function pastedImageName(file, date, index = 0) {
+  const extension = IMAGE_EXTENSIONS[file.type] || file.name?.split('.').slice(1).pop() || 'png';
+  const pad = value => String(value).padStart(2, '0');
+  const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+  return `pasted-${stamp}${index ? `-${index + 1}` : ''}.${extension}`;
+}
+
+// The line a pasted image adds to the message, so the Agent knows where to read it.
+export function imageNote(path) {
+  return `I uploaded an image, its path is ${path}`;
+}
+
+// Put a note on its own line(s) in place of the selected text.
+export function insertNote(text, start, end, note) {
+  const before = text.slice(0, start), after = text.slice(end);
+  const lead = before && !before.endsWith('\n') ? '\n' : '';
+  const trail = after && !after.startsWith('\n') ? '\n' : '';
+  return { text: `${before}${lead}${note}${trail}${after}`, caret: before.length + lead.length + note.length };
+}
+
 // Turns and added files in the order they happened. Adding is not a turn.
 export function chatTimeline(turns, attachments) {
   const entries = [

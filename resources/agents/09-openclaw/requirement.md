@@ -17,6 +17,9 @@ each prompt to a local OpenClaw Gateway that runs the agent loop. Each Case
 starts with an empty writable workspace at `/home/agent/workspace`, which is the
 agent's working directory. The assistant can read and edit local files and run
 shell commands with Node.js, Python, Git, ripgrep, and standard Linux utilities.
+Its read tool passes image files to the model as images; whether the model can
+interpret them depends on the selected model, and a model without image input
+rejects such a request.
 
 ## Behaviors to Test
 

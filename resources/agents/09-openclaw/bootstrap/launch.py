@@ -26,6 +26,11 @@ READY_TIMEOUT_SEC = 150
 STOP_TIMEOUT_SEC = 10
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 READY = re.compile(r"\[gateway\]\s+ready\s*$", re.MULTILINE)
+# OpenClaw treats a configured model without ``input`` as text-only and drops
+# every image its read tool returns. Declare image input so images a user adds
+# (chat /add or a pasted image) reach the selected model. A text-only model then
+# rejects such a request itself, which the trace records as a model error.
+MODEL_INPUT = ["text", "image"]
 
 
 def validate(environ: dict[str, str]) -> tuple[str, str, str]:
@@ -76,7 +81,8 @@ def gateway_config(base_url: str, model: str, port: int, workdir: str) -> dict:
                     "apiKey": "${" + KEY_ENV + "}",
                     "api": "openai-completions",
                     "models": [
-                        {"id": model, "name": model, "contextWindow": 128000, "maxTokens": 8192}
+                        {"id": model, "name": model, "contextWindow": 128000, "maxTokens": 8192,
+                         "input": MODEL_INPUT}
                     ],
                 }
             },

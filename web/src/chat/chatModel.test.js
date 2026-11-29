@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addedMessage, chatTimeline, clarificationChoices, delegatedReplies, flattenTrajectory, ownerUnknown, parseComposer, recordSources, stepKind, stepSummary, trajectoryStats } from './chatModel.js';
+import { addedMessage, chatTimeline, clarificationChoices, imageNote, insertNote, pastedImageName, delegatedReplies, flattenTrajectory, ownerUnknown, parseComposer, recordSources, stepKind, stepSummary, trajectoryStats } from './chatModel.js';
 
 test('late subagent text follows the delegation back to its original mailbox turn', () => {
   const user = n => ({ source: 'user', extra: { abb: { evidence: [{ file: 'steps/000' + n + '/input.json' }] } } });
@@ -81,4 +81,17 @@ test('added files sit between turns in time order and read the same as in the te
   assert.deepEqual(chatTimeline(turns, [added]).map(entry => entry.turn?.turn ?? 'added'), [1, 'added', 2]);
   assert.deepEqual(chatTimeline(turns, undefined).map(entry => entry.turn.turn), [1, 2]);
   assert.equal(addedMessage(added), 'Folder has been added: path: /opt/agent/home/data');
+});
+
+test('a pasted image gets a time-based name and a note on its own line', () => {
+  const at = new Date(2026, 10, 29, 9, 5, 7);
+  assert.equal(pastedImageName({ name: 'image.png', type: 'image/png' }, at), 'pasted-20261129-090507.png');
+  assert.equal(pastedImageName({ name: 'shot.jpeg', type: 'image/jpeg' }, at, 1), 'pasted-20261129-090507-2.jpg');
+  assert.equal(pastedImageName({ name: 'x.heic', type: 'image/heic' }, at), 'pasted-20261129-090507.heic');
+  const note = imageNote('/opt/agent/home/a.png');
+  assert.equal(note, 'I uploaded an image, its path is /opt/agent/home/a.png');
+  assert.deepEqual(insertNote('', 0, 0, note), { text: note, caret: note.length });
+  assert.equal(insertNote('What is this?', 13, 13, note).text, `What is this?\n${note}`);
+  assert.equal(insertNote('Look  please', 5, 5, note).text, `Look \n${note}\n please`);
+  assert.equal(insertNote('replace me', 0, 10, note).text, note);
 });

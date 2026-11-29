@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import ReplayMessage from '../cases/ReplayMessage.jsx';
 import useLiveJson from '../useLiveJson.js';
 import {
-  addedMessage, chatTimeline, clarificationChoices, delegatedReplies, flattenTrajectory, formatDateTime, formatTime, ownerUnknown, parseComposer, PHASE_LABELS, recordSources, SOURCE_TITLES,
+  addedMessage, chatTimeline, clarificationChoices, imageNote, insertNote, pastedImageName, delegatedReplies, flattenTrajectory, formatDateTime, formatTime, ownerUnknown, parseComposer, PHASE_LABELS, recordSources, SOURCE_TITLES,
   STEP_TITLES, stepKind, stepMarks, stepSummary, trajectoryStats,
 } from './chatModel.js';
 import './chat.css';
@@ -73,12 +73,31 @@ function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding }
   const replies = useMemo(() => delegatedReplies(trajectory?.document), [trajectory?.document]);
   const bottom = useRef(null);
   const fileInput = useRef(null);
+  const composer = useRef(null);
   const folderInput = useRef(null);
   const followReplies = useRef(true);
   const turns = state?.turns || [];
   const canSend = state?.phase === 'ready' && !sending;
   const canAdd = ['ready', 'busy'].includes(state?.phase) && !adding;
   const timeline = chatTimeline(turns, state?.attachments);
+  // A pasted image is copied into the Agent container like an added file; the
+  // message then names its path. Pasted text keeps the browser's own handling.
+  const pasteImages = async event => {
+    const images = [...(event.clipboardData?.files || [])].filter(file => file.type.startsWith('image/'));
+    if (!images.length) return;
+    event.preventDefault();
+    if (json) { setError('Turn off JSON input to paste an image'); return; }
+    if (!canAdd) { setError('Images can be pasted while the Agent is running'); return; }
+    const area = composer.current?.resizableTextArea?.textArea;
+    const start = area?.selectionStart ?? text.length, end = area?.selectionEnd ?? text.length;
+    const now = new Date();
+    const added = await onAdd(images, false, images.map((file, index) => pastedImageName(file, now, index)));
+    if (!added) return;
+    setError('');
+    const placed = insertNote(text, start, end, added.map(item => imageNote(item.container_path)).join('\n'));
+    setText(placed.text);
+    requestAnimationFrame(() => { area?.focus(); area?.setSelectionRange(placed.caret, placed.caret); });
+  };
   const picked = folder => async event => {
     const files = [...event.target.files];
     event.target.value = '';
@@ -142,8 +161,8 @@ function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding }
       <div ref={bottom} />
     </div>
     <div className="chat-composer">
-      <Input.TextArea value={text} onChange={event => setText(event.target.value)} autoSize={{ minRows: 3, maxRows: 10 }}
-        variant="borderless" placeholder={json ? 'Enter one JSON value as the native Agent input' : 'Describe the task and include any context or file contents it needs'}
+      <Input.TextArea ref={composer} value={text} onChange={event => setText(event.target.value)} onPaste={pasteImages} autoSize={{ minRows: 3, maxRows: 10 }}
+        variant="borderless" placeholder={json ? 'Enter one JSON value as the native Agent input' : 'Describe the task and include any context or file contents it needs; paste an image to upload it'}
         onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (canSend) send(); } }} />
       {error && <div className="chat-composer-error">{error}</div>}
       <div className="chat-composer-bar">
@@ -330,24 +349,28 @@ function ChatPage({ api, token }) {
     finally { setSending(false); }
   };
   // Each chosen file, or the chosen folder as a whole, is one upload batch.
-  const add = async (files, folder) => {
-    if (!files.length) { message.warning(folder ? 'The folder holds no files' : 'No file was chosen'); return false; }
+  // Returns what was added, in order, or null when an upload failed.
+  const add = async (files, folder, names) => {
+    if (!files.length) { message.warning(folder ? 'The folder holds no files' : 'No file was chosen'); return null; }
     setAdding(true);
+    const added = [];
     try {
       for (const batch of folder ? [files] : files.map(file => [file])) {
         const upload = uploadId();
         for (const file of batch) {
-          const path = encodeURIComponent(folder ? file.webkitRelativePath : file.name);
+          const path = encodeURIComponent(folder ? file.webkitRelativePath : names?.[files.indexOf(file)] || file.name);
           const response = await fetch(`${api}/uploads?upload=${upload}&path=${path}`, {
             method: 'POST', cache: 'no-store', body: file,
             headers: { 'Content-Type': 'application/octet-stream', 'X-ABB-Control-Token': token },
           });
           if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `HTTP ${response.status}`);
         }
-        message.success(addedMessage(await command('/uploads/commit', { upload })));
+        const item = await command('/uploads/commit', { upload });
+        added.push(item);
+        message.success(addedMessage(item));
       }
-      return true;
-    } catch (error) { message.error(`Could not add: ${error.message}`); return false; }
+      return added;
+    } catch (error) { message.error(`Could not add: ${error.message}`); return null; }
     finally { setAdding(false); refresh(); }
   };
   const end = async () => {
