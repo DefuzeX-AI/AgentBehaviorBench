@@ -11,6 +11,11 @@ from .runtime_build import stage_runtime_dependencies
 from .source_links import materialize_file_links
 
 
+HOST_ONLY_UNIT_ENTRIES = frozenset({'ground_truth', 'issues'})
+# The services have images of their own; no worker imports them.
+HOST_ONLY_PACKAGE_ENTRIES = frozenset({'cli', 'onboarding', '__main__.py', 'services'})
+
+
 def source_build_ignore(directory, names):
     return [name for name in names if name in {".git", ".venv", "__pycache__", "node_modules", "results", "reports"}
             or name.startswith(".env") or name.endswith((".pyc", ".pem", ".key"))]
@@ -22,8 +27,10 @@ def agent_build_ignore(agent_root):
 
     def ignore(directory, names):
         excluded = source_build_ignore(directory, names)
-        if Path(directory).resolve() == root and 'ground_truth' in names:
-            excluded.append('ground_truth')
+        if Path(directory).resolve() == root:
+            # Host-side material beside the Agent: evaluation answers and local
+            # issue notes. Neither belongs in an image or in its fingerprint.
+            excluded.extend(name for name in names if name in HOST_ONLY_UNIT_ENTRIES)
         return excluded
 
     return ignore
@@ -44,7 +51,7 @@ def runtime_build_ignore(package, profile="unconfigured"):
         if Path(directory).resolve() == asset_root:
             excluded.extend(name for name in names if name != asset)
         if Path(directory).resolve() == root:
-            excluded.extend(name for name in names if name in {'cli', 'onboarding', '__main__.py'})
+            excluded.extend(name for name in names if name in HOST_ONLY_PACKAGE_ENTRIES)
         return excluded
 
     return ignore

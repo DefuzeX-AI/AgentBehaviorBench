@@ -51,6 +51,16 @@ def execute(args):
     return 0 if run is not None and run["status"] == "succeeded" else 1
 
 
+def _end(controller):
+    """End the chat and wait for the containers to be removed, despite Ctrl+C."""
+    while True:
+        try:
+            controller.end(wait=True)
+            return
+        except KeyboardInterrupt:
+            print("Still removing the chat containers; please wait.", flush=True)
+
+
 def chat_in_page(agent, args, environ, *, open_page=None):
     """Start the Agent, then open the page; Ctrl+C here also ends the chat."""
     import webbrowser
@@ -65,7 +75,7 @@ def chat_in_page(agent, args, environ, *, open_page=None):
             directory = controller.start()
         except Exception as exc:
             print(f"Chat failed: {type(exc).__name__}: {exc}")
-            controller.end(wait=True)
+            _end(controller)
             return 1
         server, url = start_chat_viewer(controller, host=args.host, port=args.port)
         print(f"Run: {directory.name}\nView: {url}\nChat in the page; End chat there or press Ctrl+C here.", flush=True)
@@ -80,8 +90,9 @@ def chat_in_page(agent, args, environ, *, open_page=None):
     except KeyboardInterrupt:
         if not controller.ended.is_set():
             print("\nEnding the chat and saving records...", flush=True)
-            controller.end(wait=True)
-            report(controller.run, controller.directory)
+            _end(controller)
+            if controller.run and controller.directory:
+                report(controller.run, controller.directory)
         print("Viewer stopped.")
     finally:
         if server is not None:

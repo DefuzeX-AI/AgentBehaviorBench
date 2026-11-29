@@ -13,6 +13,7 @@ def test_host_tools_do_not_invalidate_worker_but_runtime_changes_do(tmp_path, mo
         '__main__.py': 'from agentbench.cli.main import cli',
         'cli/main.py': '# host CLI',
         'onboarding/example.md': 'host prompt',
+        'services/model-interceptor/src/proxy.py': '# separate image',
         'runtime/docker/worker_build.py': '# staging helper',
         'runtime/docker/requirements.txt': '',
         'runtime/agentcontainer/worker.py': '# actual runtime',
@@ -36,6 +37,16 @@ def test_host_tools_do_not_invalidate_worker_but_runtime_changes_do(tmp_path, mo
     (package / 'cli/main.py').write_text('# changed CLI')
     (package / 'onboarding/example.md').write_text('changed prompt')
     assert fingerprint() == baseline
+    # The services have their own images, and issue notes never enter an image.
+    (package / 'services/model-interceptor/src/proxy.py').write_text('# changed service')
+    (root / 'issues').mkdir()
+    (root / 'issues/note.md').write_text('local investigation')
+    (root / 'ground_truth').mkdir()
+    (root / 'ground_truth/answer.json').write_text('{}')
+    assert fingerprint() == baseline
+    (root / 'agent.toml').write_text('agent_id = "changed"')
+    assert fingerprint() != baseline
+    baseline = fingerprint()
     (package / 'runtime/agentcontainer/worker.py').write_text('# changed runtime')
     assert fingerprint() != baseline
 

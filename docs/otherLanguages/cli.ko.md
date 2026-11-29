@@ -352,12 +352,16 @@ agentbench clean [OPTIONS]
 | `-h, --help` | 현재 명령의 도움말을 표시하고 종료합니다. | `--help` |
 | `--dry-run` | 파일을 이동하지 않고 보관 후보를 표시합니다. 기본값은 꺼짐입니다. | `--dry-run` |
 | `-y, --yes` | 보관 확인을 생략합니다. 기본적으로 확인하며 실제 정리 전 실행과 뷰어를 중지합니다. | `--yes` |
+| `--docker` | 이력 보관 대신, 프로세스가 종료된 실행이 남긴 컨테이너, 네트워크, 인터셉터 설정 디렉터리와 새 빌드로 대체된 이미지 태그를 제거합니다. 실행 중인 ABB 프로세스의 리소스는 유지합니다. `--dry-run`과 함께 쓰면 목록만 표시합니다. 기본값: 꺼짐. | `--docker` |
+| `--all` | `--docker`와 함께: 소유 프로세스를 확인할 수 없는 리소스도 제거합니다. 실행 중인 chat 또는 Suite와 방치된 리소스를 구분하지 못하므로 확인을 요청합니다. 기본값: 꺼짐. | `--docker --all` |
 
 ### 예제
 
 ```bash
 agentbench clean --dry-run
 agentbench clean
+agentbench clean --docker --dry-run
+agentbench clean --docker
 ```
 
 ## 예제에서 사용하는 파일

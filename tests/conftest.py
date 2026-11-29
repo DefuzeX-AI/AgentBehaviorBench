@@ -50,3 +50,22 @@ def pytest_collection_modifyitems(items):
     for item in items:
         if item.nodeid.split('[')[0] in KUMA_TRACE_EVIDENCE_TESTS:
             item.add_marker(marker)
+
+
+@pytest.fixture(autouse=True, scope='session')
+def isolated_runtime_owners(tmp_path_factory):
+    """Keep owner locks of test processes out of the user's real owners directory.
+
+    Real resources then have no testable owner record here, so the automatic
+    sweep can never remove what a live chat or Suite on this machine is using.
+    """
+    import os
+    from agentbench.runtime.docker import ownership
+    previous = os.environ.get(ownership.OWNERS_ENV)
+    os.environ[ownership.OWNERS_ENV] = str(tmp_path_factory.mktemp('runtime-owners'))
+    yield
+    ownership.reset_for_tests()
+    if previous is None:
+        os.environ.pop(ownership.OWNERS_ENV, None)
+    else:
+        os.environ[ownership.OWNERS_ENV] = previous

@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from uuid import uuid4
@@ -53,6 +54,7 @@ from .interceptor_policy import InterceptorPolicy
 from .policy import DockerPolicy, EgressSettings
 from .session import DockerSession
 from .resources import ResourceRegistry
+from . import ownership, reaper
 from .worker_build import worker_build_context
 
 
@@ -72,6 +74,11 @@ class DockerUnavailableError(DockerRuntimeError, RuntimeInfrastructureError):
 
 
 class DockerRuntime:
+    # A removal interrupted once (a busy daemon, a killed client) is retried
+    # before the resource is reported as left behind.
+    cleanup_attempts = 3
+    cleanup_retry_seconds = 0.5
+
     def __init__(
         self,
         *,
@@ -153,6 +160,8 @@ class DockerRuntime:
         preparation = preparation_deadline or Deadline.after(self._limits.preparation_seconds)
         preparation.check()
         self._check_available(deadline=preparation)
+        # Clear what an earlier process could not remove, before adding more.
+        reaper.reap_once(self._commands)
         # Load the Agent container and network-interception configuration.
         config = AgentContainerConfig.from_agent_dir(
             agent.path,
@@ -218,43 +227,58 @@ class DockerRuntime:
                         raise cleanup_error
                     return
                 cleaned = True
-                deadline = Deadline.after(self._limits.cleanup_seconds)
-                errors: list[str] = []
 
-                if planned_agent:
+                def remove_agent(deadline: Deadline, first: bool) -> None:
                     # Stop the Agent gracefully before removing its container.
-                    if process is not None and process.poll() is None and not self.control.forced:
+                    if first and process is not None and process.poll() is None and not self.control.forced:
                         try:
                             self._commands.run(["container", "stop", "--time", "5", agent_name],
                                                cleanup=True, timeout=7, deadline=deadline)
                         except Exception:
                             pass  # Force removal below is authoritative.
-                    try:
-                        self._remove_resource("container", agent_name, deadline=deadline)
-                    except Exception as exc:
-                        errors.append(str(exc))
+                    self._remove_resource("container", agent_name, deadline=deadline)
 
-                if self.control.cancelled and trace_state is not None:
-                    trace_state.fail()
+                def fail_trace(deadline: Deadline, first: bool) -> None:
+                    if self.control.cancelled and trace_state is not None:
+                        trace_state.fail()
 
-                if interceptor is not None:
-                    # Stop the network interceptor after the Agent exits.
-                    try:
+                def remove_interceptor(deadline: Deadline, first: bool) -> None:
+                    # Stop the network interceptor after the Agent exits. Its own
+                    # close is single-use, so a retry removes the container directly.
+                    if first:
                         interceptor.close(deadline=deadline)
-                    except Exception as exc:
-                        errors.append(str(exc))
-                if egress_observer is not None:
+                    else:
+                        self._remove_resource("container", interceptor.container_name, deadline=deadline)
+
+                def remove_observer(deadline: Deadline, first: bool) -> None:
                     # Nothing can reach the observer once the interceptor is gone.
-                    try:
-                        egress_observer.close(deadline=deadline)
-                    except Exception as exc:
-                        errors.append(str(exc))
-                if planned_network:
+                    egress_observer.close(deadline=deadline)
+
+                def remove_network(deadline: Deadline, first: bool) -> None:
                     # Remove the Docker network created for this job last.
-                    try:
-                        self._remove_resource("network", network_name, deadline=deadline)
-                    except Exception as exc:
-                        errors.append(str(exc))
+                    self._remove_resource("network", network_name, deadline=deadline)
+
+                pending = [step for wanted, step in (
+                    (planned_agent, remove_agent), (True, fail_trace),
+                    (interceptor is not None, remove_interceptor),
+                    (egress_observer is not None, remove_observer),
+                    (planned_network, remove_network)) if wanted]
+                errors: list[str] = []
+                for attempt in range(self.cleanup_attempts):
+                    if attempt:
+                        time.sleep(self.cleanup_retry_seconds)
+                    errors, failed = [], []
+                    for step in pending:
+                        # Each resource has its own budget: a slow removal must not
+                        # leave the resources after it without any time at all.
+                        try:
+                            step(Deadline.after(self._limits.cleanup_seconds), attempt == 0)
+                        except Exception as exc:
+                            errors.append(str(exc))
+                            failed.append(step)
+                    pending = failed
+                    if not pending:
+                        break
                 if errors:
                     cleanup_error = DockerCleanupError("; ".join(errors))
                     raise cleanup_error
@@ -441,7 +465,8 @@ class DockerRuntime:
         # inside run would escape the single build preparation policy.
         self._run("image", "inspect", image, deadline=deadline)
         container_name = f"defuzex-{suffix}-interceptor"
-        secret_dir = Path(tempfile.mkdtemp(prefix="defuzex-model-interceptor-"))
+        # The owner ID lets the reaper remove this directory if the process dies.
+        secret_dir = Path(tempfile.mkdtemp(prefix=f"{reaper.SECRET_PREFIX}{ownership.current_owner()}-"))
         config_file = secret_dir / "interceptor_config.json"
         ca_dir = secret_dir / "ca"
         ca_certificate = ca_dir / "mitmproxy-ca-cert.pem"
@@ -800,8 +825,10 @@ class DockerRuntime:
         }
 
     def _labels(self, role: str, suffix: str) -> list[str]:
-        return [part for key, value in self._resource_identity(role, suffix).items()
-                for part in ("--label", f"abb.{key}={value}")]
+        labels = [part for key, value in self._resource_identity(role, suffix).items()
+                  for part in ("--label", f"abb.{key}={value}")]
+        # Lets a later process tell an abandoned resource from one in use.
+        return [*labels, "--label", f"{ownership.OWNER_LABEL}={ownership.current_owner()}"]
 
     def _plan_resource(self, kind: str, name: str, role: str, suffix: str) -> None:
         self._resources.plan(kind, name, self._resource_identity(role, suffix))

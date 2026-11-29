@@ -1,6 +1,8 @@
 """Install source-injected worker dependencies in the image's Python environment."""
 import re
 
+from .overlay import add_dependency_layers
+
 
 def stage_runtime_dependencies(context, dockerfile):
     source = dockerfile.read_text(encoding='utf-8')
@@ -13,11 +15,12 @@ def stage_runtime_dependencies(context, dockerfile):
     
     # Use the final stage's PATH, including an Agent-selected virtual environment.
     # pip evaluates Python markers here, never against the host's interpreter.
-    dockerfile.write_text(source + '\nUSER root\n'
-        f'COPY {requirements} /opt/abb-runtime-deps/requirements.txt\n'
-        'RUN python -m pip --version >/dev/null 2>&1 || python -m ensurepip --default-pip\n'
+    dockerfile.write_text(add_dependency_layers(source, [
+        'USER root',
+        f'COPY {requirements} /opt/abb-runtime-deps/requirements.txt',
+        'RUN python -m pip --version >/dev/null 2>&1 || python -m ensurepip --default-pip',
         'RUN python -m pip --isolated install --no-cache-dir --index-url https://pypi.org/simple '
-        '-r /opt/abb-runtime-deps/requirements.txt\nUSER ' + users[-1] + '\n', encoding='utf-8')
+        '-r /opt/abb-runtime-deps/requirements.txt'], users[-1]), encoding='utf-8')
 
 
 def stage_otel_dependencies(dockerfile, config):
@@ -59,5 +62,4 @@ def stage_otel_dependencies(dockerfile, config):
         lines += ["RUN mkdir -p /opt/abb-otel && curl -fsSL '" + artifact["url"] +
                   "' -o /opt/abb-otel/javaagent.jar && echo '" + artifact["sha256"] +
                   "  /opt/abb-otel/javaagent.jar' | sha256sum -c -"]
-    lines.append("USER " + user)
-    dockerfile.write_text(source + "\n" + "\n".join(lines) + "\n", encoding="utf-8")
+    dockerfile.write_text(add_dependency_layers(source, lines, user), encoding="utf-8")

@@ -352,12 +352,16 @@ agentbench clean [OPTIONS]
 | `-h, --help` | このコマンドのヘルプを表示して終了します。 | `--help` |
 | `--dry-run` | アーカイブ対象を表示し、ファイルを移動しません。既定は無効です。 | `--dry-run` |
 | `-y, --yes` | アーカイブ確認を省略します。既定では確認します。実際の整理前に実行とビューアーを停止します。 | `--yes` |
+| `--docker` | 履歴のアーカイブの代わりに、プロセスが終了した実行が残したコンテナー、ネットワーク、インターセプター設定ディレクトリと、新しいビルドに置き換えられたイメージタグを削除します。実行中の ABB プロセスのリソースは保持します。`--dry-run` と併用すると一覧のみ。既定: オフ。 | `--docker` |
+| `--all` | `--docker` と併用: 所有プロセスを特定できないリソースも削除します。実行中の chat や Suite と放置されたものを区別できないため、確認を求めます。既定: オフ。 | `--docker --all` |
 
 ### 使用例
 
 ```bash
 agentbench clean --dry-run
 agentbench clean
+agentbench clean --docker --dry-run
+agentbench clean --docker
 ```
 
 ## 使用例で使うファイル

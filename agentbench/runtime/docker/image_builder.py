@@ -12,6 +12,8 @@ from pathlib import Path
 from agentbench.runtime.contracts.execution import Deadline, RunCancelled, RunControl, RuntimeInfrastructureError
 from .build_coordinator import BuildCoordinator
 from .command import DockerCommandRunner, DockerCommandTimeout
+from .image_retention import DEFAULT_KEEP, prune_repository
+from . import ownership
 
 
 class DockerBuildError(RuntimeError):
@@ -34,6 +36,8 @@ class DockerImageBuilder:
     command_runner: DockerCommandRunner | None = None
     build_timeout: float = 1800
     environ: Mapping[str, str] | None = None
+    # Tags kept per repository once a new one is built; older ones are removed.
+    keep_tags: int = DEFAULT_KEEP
 
     @timed('Resolve image', kind='image')
     def build(
@@ -56,7 +60,8 @@ class DockerImageBuilder:
                                          control=control, deadline=deadline)
         # Selecting another Dockerfile from the same context changes the build.
         digest = hashlib.sha256((content_digest + "\0" + str(dockerfile.relative_to(context))).encode()).hexdigest()
-        tag = f"defuzex-agentbench/{_safe_name(repository)}:{digest}"
+        image_repository = f"defuzex-agentbench/{_safe_name(repository)}"
+        tag = f"{image_repository}:{digest}"
         commands = self.command_runner or DockerCommandRunner(self.executable, environ=self.environ)
 
         @timed('Inspect cached image', kind='image')
@@ -87,12 +92,23 @@ class DockerImageBuilder:
             if built.returncode != 0:
                 detail = (built.stderr or built.stdout).strip()
                 raise DockerBuildError(f"Docker image build failed: {detail}")
+            try:
+                # The new tag supersedes the older ones of this repository.
+                prune_repository(commands, image_repository, keep=self.keep_tags, protected=(tag,))
+            except Exception:  # noqa: BLE001 - retention never fails a build
+                pass
             return tag
 
-        return self.coordinator.resolve(
+        resolved = self.coordinator.resolve(
             (self.executable, tag), inspect_cached=inspect_cached, build_once=build_once,
             control=control, deadline=deadline,
         )
+        try:
+            # Another process must not prune an image this one is about to run.
+            ownership.claim_image(resolved)
+        except OSError:
+            pass
+        return resolved
 
 
 @timed('Fingerprint build files', kind='preparation')

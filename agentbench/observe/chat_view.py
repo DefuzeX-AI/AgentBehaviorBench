@@ -107,7 +107,8 @@ class ChatController:
             else:
                 status = "interrupted" if self.phase == "busy" else "succeeded"
                 self.phase = "ending"
-                thread = threading.Thread(target=self._close, args=(status,), name="abb-chat-end", daemon=True)
+                # Not a daemon: the containers must be removed even if the caller exits.
+                thread = threading.Thread(target=self._close, args=(status,), name="abb-chat-end")
         if thread is not None:
             thread.start()
         if wait:

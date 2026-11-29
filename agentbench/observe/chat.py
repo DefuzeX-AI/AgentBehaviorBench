@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
 import time
 from pathlib import Path
 from uuid import uuid4
@@ -178,6 +179,33 @@ class ChatSession:
         return run
 
 
+def uninterrupted(action, write=print):
+    """Run the closing work to its end, whatever the terminal sends meanwhile.
+
+    A second Ctrl+C used to abandon the removal halfway and leave containers and
+    the network behind. The work runs in a non-daemon thread, so it also
+    finishes when the main thread is on its way out.
+    """
+    outcome = {}
+
+    def work():
+        try:
+            outcome["value"] = action()
+        except BaseException as exc:  # noqa: BLE001 - re-raised in the caller
+            outcome["error"] = exc
+
+    thread = threading.Thread(target=work, name="abb-chat-close")
+    thread.start()
+    while thread.is_alive():
+        try:
+            thread.join(0.2)
+        except KeyboardInterrupt:
+            write("Still removing the chat containers; please wait.")
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome.get("value")
+
+
 def _text(value):
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
 
@@ -214,7 +242,7 @@ def run_chat(agent, *, output, environ, timeout=None, read=input, write=print, s
         status, error = "failed", f"{type(exc).__name__}: {exc}"
         write(f"Chat failed: {error}")
     write("Ending the chat and saving records...")
-    run = chat.close(status, error)
+    run = uninterrupted(lambda: chat.close(status, error), write)
     if run is not None:
         report(run, chat.directory, write)
     return run

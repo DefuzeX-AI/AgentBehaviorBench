@@ -421,12 +421,16 @@ agentbench clean [OPTIONS]
 | `-h, --help` | Show help for this command and exit. | `--help` |
 | `--dry-run` | List archival candidates without moving files. Default: off. | `--dry-run` |
 | `-y, --yes` | Skip the archival confirmation prompt. Default: ask. Stop active runs and viewers before actual cleanup. | `--yes` |
+| `--docker` | Remove containers, networks and interceptor configuration left by runs whose process has ended, and image tags superseded by newer builds, instead of archiving history. Resources of running ABB processes are kept. Combine with `--dry-run` to list only. Default: off. | `--docker` |
+| `--all` | With `--docker`: also remove resources whose owning process cannot be identified, such as those created before ownership labels existed. This cannot tell a running chat or Suite from an abandoned one; it asks for confirmation. Default: off. | `--docker --all` |
 
 ### Examples
 
 ```bash
 agentbench clean --dry-run
 agentbench clean
+agentbench clean --docker --dry-run
+agentbench clean --docker
 ```
 
 ## Files used in examples

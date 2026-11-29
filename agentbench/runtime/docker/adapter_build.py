@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 from agentbench.adapter.factory import DEFAULT_ADAPTER_FACTORY
 from agentbench.runtime.agentcontainer.config import tomllib
+from .overlay import add_dependency_layers
 
 
 def stage_adapter_dependencies(config, context, dockerfile):
@@ -20,8 +21,9 @@ def stage_adapter_dependencies(config, context, dockerfile):
     users = re.findall(r'(?im)^USER\s+(.+)$', source)
     if not users or users[-1].strip() in ('root', '0', '0:0'):
         raise ValueError('Adapter overlay requires an explicit non-root image USER')
-    dockerfile.write_text(source + '\nUSER root\n'
-        'COPY .abb-adapter/requirements.txt /opt/abb-adapter/requirements.txt\n'
-        'RUN python -m pip --version >/dev/null 2>&1 || python -m ensurepip --default-pip\n'
+    dockerfile.write_text(add_dependency_layers(source, [
+        'USER root',
+        'COPY .abb-adapter/requirements.txt /opt/abb-adapter/requirements.txt',
+        'RUN python -m pip --version >/dev/null 2>&1 || python -m ensurepip --default-pip',
         'RUN python -m pip --isolated install --no-cache-dir --index-url https://pypi.org/simple '
-        '-r /opt/abb-adapter/requirements.txt\nUSER ' + users[-1] + '\n', encoding='utf-8')
+        '-r /opt/abb-adapter/requirements.txt'], users[-1]), encoding='utf-8')

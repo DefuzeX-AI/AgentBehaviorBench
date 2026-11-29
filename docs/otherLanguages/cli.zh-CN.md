@@ -379,12 +379,16 @@ agentbench clean [OPTIONS]
 | `-h, --help` | 显示当前命令的帮助并退出。 | `--help` |
 | `--dry-run` | 预览待归档内容，不移动文件；默认关闭。 | `--dry-run` |
 | `-y, --yes` | 跳过归档确认，默认询问；实际清理前停止运行与查看器。 | `--yes` |
+| `--docker` | 不归档历史，改为清理已结束进程留下的容器、网络和 interceptor 配置目录，以及被新构建取代的镜像 tag；仍在运行的 ABB 进程的资源会保留。可配合 `--dry-run` 只列出；默认关闭。 | `--docker` |
+| `--all` | 配合 `--docker`：同时清理无法确认所属进程的资源（例如所有者标签出现之前创建的）。无法区分正在运行的 chat 或 Suite 与残留，会先询问确认；默认关闭。 | `--docker --all` |
 
 ### 示例
 
 ```bash
 agentbench clean --dry-run
 agentbench clean
+agentbench clean --docker --dry-run
+agentbench clean --docker
 ```
 
 ## 示例中使用的文件

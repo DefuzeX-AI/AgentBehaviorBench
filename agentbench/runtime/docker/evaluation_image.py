@@ -10,6 +10,7 @@ import tempfile
 from types import SimpleNamespace
 
 from agentbench.observe.timing import span
+from .overlay import add_dependency_layers
 from .source_links import materialize_file_links
 from .worker_build import agent_build_ignore
 
@@ -106,10 +107,13 @@ def evaluation_image(agent, *, requirements, worker_module, control=None, deadli
                 relative = Path(name).as_posix()
                 suffix = '/' if (root / name).is_dir() else ''
                 copies += f'COPY {relative}{suffix} /opt/agent/{relative}{suffix}\n'
-            environment = ''.join(f'ENV {assignment}\n' for assignment in image_environment)
-            dockerfile.write_text(original + '\n' + environment + 'USER root\nCOPY .abb-sdk/ /opt/abb-sdk/\n'
-                                 + install_command + 'COPY .abb-runtime/ /opt/abb-sdk-runtime/\n' + copies
-                                 + 'USER ' + users[-1] + '\n', encoding='utf-8')
+            # The SDK install is the slow part: keep it ahead of the ABB runtime
+            # copy so that an ABB source edit does not download it again.
+            staged = add_dependency_layers(original, [
+                *(f'ENV {assignment}' for assignment in image_environment),
+                'USER root', 'COPY .abb-sdk/ /opt/abb-sdk/', install_command.rstrip('\n')], users[-1])
+            dockerfile.write_text(staged.rstrip('\n') + '\nUSER root\nCOPY .abb-runtime/ /opt/abb-sdk-runtime/\n'
+                                 + copies + 'USER ' + users[-1] + '\n', encoding='utf-8')
             check()
         yield SimpleNamespace(path=root, agent_id=agent.agent_id, framework=agent.framework)
 
