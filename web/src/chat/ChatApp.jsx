@@ -9,9 +9,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import ReplayMessage from '../cases/ReplayMessage.jsx';
 import useLiveJson from '../useLiveJson.js';
 import {
-  addedMessage, chatTimeline, clarificationChoices, imageNote, insertNote, pastedImageName, delegatedReplies, flattenTrajectory, formatDateTime, formatTime, ownerUnknown, parseComposer, PHASE_LABELS, recordSources, SOURCE_TITLES,
+  addedMessage, chatTimeline, clarificationCalls, clarificationChoices, imageNote, insertNote, pastedImageName, delegatedReplies, flattenTrajectory, formatDateTime, formatTime, ownerUnknown, parseComposer, PHASE_LABELS, recordSources, SOURCE_TITLES,
   STEP_TITLES, stepKind, stepMarks, stepSummary, trajectoryStats,
 } from './chatModel.js';
+import { ADAPTERS, adapterFor, adapterRequest } from './ui/index.js';
 import './chat.css';
 
 function useCommand(api, token) {
@@ -49,11 +50,13 @@ function RawData({ load, dark }) {
   </div>;
 }
 
-function AgentReply({ output, request, delegated, awaitingChoice, disabled, onChoose }) {
+function AgentReply({ output, request, custom, delegated, awaitingChoice, disabled, onChoose }) {
   const hasText = output != null && (typeof output !== 'string' || !!output.trim());
+  const Custom = custom?.adapter.Request;
   return <div className="chat-agent-body">
     {hasText && <ReplayMessage value={output} />}
-    {request ? <div className="chat-choice" role="group" aria-label={request.question}>
+    {Custom ? <Custom request={custom.request} active={awaitingChoice} disabled={disabled} onSubmit={onChoose} />
+    : request ? <div className="chat-choice" role="group" aria-label={request.question}>
       <p>{awaitingChoice ? 'Please choose an option.' : 'Options offered'}</p>
       {request.context && <p>{request.context}</p>}
       <strong>{request.question}</strong>
@@ -70,6 +73,16 @@ function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding }
   const [error, setError] = useState('');
   const [selectedTurn, setSelectedTurn] = useState(null);
   const choices = useMemo(() => clarificationChoices(trajectory?.document), [trajectory?.document]);
+  // Agent-specific UI (web/src/chat/ui/<name>/) can render richer requests, such as forms.
+  const adapter = useMemo(() => adapterFor(ADAPTERS, state?.agent_id), [state?.agent_id]);
+  const custom = useMemo(() => {
+    const requests = new Map();
+    for (const [turn, call] of clarificationCalls(trajectory?.document)) {
+      const request = adapterRequest(adapter, call);
+      if (request) requests.set(turn, { adapter, request });
+    }
+    return requests;
+  }, [adapter, trajectory?.document]);
   const replies = useMemo(() => delegatedReplies(trajectory?.document), [trajectory?.document]);
   const bottom = useRef(null);
   const fileInput = useRef(null);
@@ -140,7 +153,7 @@ function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding }
         <div className="chat-agent">
           <div className="chat-agent-head"><RobotOutlined /><strong>Agent</strong><time>{formatTime(turn.answered_at)}</time></div>
           {turn.status === 'pending' ? <div className="chat-thinking"><Spin size="small" /> Replying…</div>
-            : turn.status === 'succeeded' ? <AgentReply output={turn.output} request={choices.get(turn.turn)} delegated={replies.has(turn.turn)}
+            : turn.status === 'succeeded' ? <AgentReply output={turn.output} request={choices.get(turn.turn)} custom={custom.get(turn.turn)} delegated={replies.has(turn.turn)}
                 awaitingChoice={turn === turns.at(-1) && state.phase === 'ready' && selectedTurn !== turn.turn}
                 disabled={!canSend || turn !== turns.at(-1) || selectedTurn === turn.turn}
                 onChoose={async option => {

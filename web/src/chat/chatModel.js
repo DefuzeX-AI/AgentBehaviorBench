@@ -83,23 +83,39 @@ export function chatTimeline(turns, attachments) {
 // CLARIFICATION_TOOLS in agentbench/observe/choices.py (a test compares them).
 export const CLARIFICATION_TOOLS = ['ask_clarification'];
 
-export function clarificationChoices(document) {
-  const requests = new Map();
+// The clarification tool call each turn's last model call ended with, when it
+// made only that call. Agent-specific UI under ./ui/ reads richer requests
+// (such as forms) from these calls; clarificationChoices reads plain options.
+export function clarificationCalls(document) {
+  const calls = new Map();
   let turn;
   for (const step of document?.steps || []) {
     if (step.source === 'user') {
       turn = mailboxTurn(step);
     } else if (turn && step.source === 'agent' && step.llm_call_count) {
-      requests.delete(turn);
-      const calls = step.tool_calls || [];
-      const args = calls.find(call => CLARIFICATION_TOOLS.includes(call.function_name))?.arguments;
-      if (calls.length === 1 && typeof args?.question === 'string' && args.question.trim()
-          && !args.fields?.length && Array.isArray(args.options) && args.options.length
-          && args.options.every(option => typeof option === 'string' && option.trim())) {
-        requests.set(turn, { question: args.question, context: typeof args.context === 'string' ? args.context : '',
-          options: [...new Set(args.options)] });
-      }
+      calls.delete(turn);
+      const made = step.tool_calls || [];
+      if (made.length === 1 && CLARIFICATION_TOOLS.includes(made[0].function_name)) calls.set(turn, made[0]);
     }
+  }
+  return calls;
+}
+
+// A question with text options and no form fields, shown as option buttons.
+export function optionChoice(call) {
+  const args = call?.arguments;
+  if (typeof args?.question !== 'string' || !args.question.trim() || args.fields?.length) return null;
+  if (!Array.isArray(args.options) || !args.options.length
+      || !args.options.every(option => typeof option === 'string' && option.trim())) return null;
+  return { question: args.question, context: typeof args.context === 'string' ? args.context : '',
+    options: [...new Set(args.options)] };
+}
+
+export function clarificationChoices(document) {
+  const requests = new Map();
+  for (const [turn, call] of clarificationCalls(document)) {
+    const choice = optionChoice(call);
+    if (choice) requests.set(turn, choice);
   }
   return requests;
 }

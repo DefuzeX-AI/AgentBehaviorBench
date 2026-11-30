@@ -8,7 +8,8 @@ and a test keeps both tool lists equal.
 To support another Agent, add the name of its clarification tool to
 ``CLARIFICATION_TOOLS`` here and in ``chatModel.js``. The call must carry
 ``question`` (text) and ``options`` (a list of text); a call with ``fields``
-asks for a form, which neither interface renders as options.
+asks for a form, which neither interface renders as options. The chat page can
+render such forms through an Agent-specific adapter under ``web/src/chat/ui/``.
 """
 from __future__ import annotations
 

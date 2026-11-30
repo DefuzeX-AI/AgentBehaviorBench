@@ -13,7 +13,8 @@ from agentbench.cli.options import configure_env_file, configure_model
 def configure_parser(parser):
     from agentbench.cli.viewer.server import DEFAULT_HOST, DEFAULT_PORT
     from .view import viewer_port
-    parser.add_argument("agent", metavar="AGENT", help="Enabled Agent ID or `observe --list` number")
+    parser.add_argument("agent", metavar="AGENT", nargs="?", help="Enabled Agent ID; see `chat --list`")
+    parser.add_argument("--list", action="store_true", help="Show the enabled Agent IDs and their sources, then exit")
     parser.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY_PATH)
     parser.add_argument("--output", type=Path, default=Path("results/chat"),
                         help="Chat artifact root; each chat creates a run-ID subdirectory.")
@@ -28,9 +29,24 @@ def configure_parser(parser):
     parser.add_argument("--no-open", action="store_true", help="With --view: print the page URL without opening a browser.")
 
 
+def agent_table(records):
+    """Render enabled Agents as an aligned Agent ID / source table."""
+    rows = [("Agent ID", "Source")] + [(item["agent_id"], item.get("source") or "-") for item in records]
+    width = max(len(agent_id) for agent_id, _ in rows)
+    lines = [f"{agent_id:<{width}}  {source}" for agent_id, source in rows]
+    lines.insert(1, f"{'-' * width}  {'-' * len('Source')}")
+    return "\n".join(lines)
+
+
 def execute(args):
     from agentbench.observe.catalog import enabled_agents, resolve_agent, select_agent
     try:
+        if args.list:
+            records = enabled_agents(args.registry)
+            print(agent_table(records) if records else "No enabled Agents are available")
+            return 0
+        if not args.agent:
+            raise ValueError("Specify an enabled Agent ID; use `agentbench chat --list` to see them")
         if args.timeout is not None and (not math.isfinite(args.timeout) or args.timeout <= 0):
             raise ValueError("--timeout must be finite and positive")
         if args.view:
