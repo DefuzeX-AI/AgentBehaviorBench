@@ -12,12 +12,15 @@ Install Harbor's models as described under
 [Automatic derivation](ATIF-Experiment.md#automatic-derivation). Harbor remains
 pinned to `ec6aeab7fe0eb51df52b4e72c524daf5ea9cc5f4`, producing `ATIF-v1.8`.
 
+The commands are a development script outside the installed package. Run them
+from the repository root:
+
 ```sh
-python -m agentbench.experiments.atif export --bundle \
+python -m scripts.atif export --bundle \
   --input <completed-run> --output <export-parent> --adapter deepagents
-python -m agentbench.experiments.atif verify-bundle \
+python -m scripts.atif verify-bundle \
   --input <export-parent>/run-xxxxxxxx
-python -m agentbench.experiments.atif run --bundle \
+python -m scripts.atif run --bundle \
   --config <experiment.toml> --case <case-name> \
   --output <new-experiment-directory>
 ```

@@ -26,6 +26,7 @@ agent 是命令组，必须选择子命令 add；sdk 必须选择 list 或 show�
 | `agentbench agent delete` | 移除一个 Agent 的注册表条目，并把它的整个文件夹（含 ground_truth/）移到 cache/agent-trash，不会永久删除。可先用 --dry-run 预览；删除前停止使用该 Agent 的运行与查看器。 |
 | `agentbench certify` | 执行一个已启用 adapting Agent 在注册表中配置的 Case 数，所有请求的 Cases 无调用错误完成后晋升为 ready。Judge 发现问题本身不会阻止晋升；已 ready 的 Agent 不重复执行。 |
 | `agentbench observe` | 执行一次原生输入，保存输出和轨迹，不进行 SDK 用例生成或 Judge。当前要求 Docker 的 oneshot 执行方式；--list 与 --show 用于只读查看。 |
+| `agentbench issues` | 复现已登记 Agent 的一条已记录 issue。本地没有时先下载该 issue 的包和冻结镜像，在 chat 页面中启动历史版本的 Agent，按顺序发送 issue 的 scenario 输入，然后结束 chat 并保存记录。不运行 Judge。 |
 | `agentbench view` | 通过本地网页查看已保存结果，需先构建网页资源。打开输出的完整 View 地址并保持命令运行，Ctrl+C 关闭查看器。 |
 | `agentbench sdk list` | 列出 SDK 目录中发现的插件名称；这只检查发现结果，不代表所有运行依赖均已安装。 |
 | `agentbench sdk show` | 加载一个 SDK 插件，显示来源、执行模式及是否允许默认选择。 |
@@ -229,6 +230,42 @@ agentbench observe [AGENT] [OPTIONS]
 agentbench observe --list
 agentbench observe react-agent --input native-input.json --output results/observe --timeout 300
 agentbench observe --show results/observe/RUN_ID
+```
+
+## `issues`
+
+复现已登记 Agent 的一条已记录 issue。issue 由该 Agent 注册单元下的 `issues/NUMBER/case.json` 描述。对 `rebuild` 类型的 issue，本命令在本地没有时下载 issue 包和它依赖的冻结镜像，在与 `chat --view` 相同的页面中启动历史版本的 Agent，逐条发送 `scenario` 输入（上一条得到回复后才发送下一条），然后结束 chat 并保存记录。某条输入失败后不再发送后续输入。不生成 Case，也不运行 Judge；issue 是否出现需要查看 trajectory。包的格式、下载规则和发布方法见 [Issue packages](../Issue-Packages.md)（英文）。
+
+```text
+agentbench issues AGENT#NUMBER --run [OPTIONS]
+agentbench issues AGENT#NUMBER --chat [OPTIONS]
+```
+
+| 参数 | 用途与默认值 | 示例 |
+| --- | --- | --- |
+| `-h, --help` | 显示本命令的帮助并退出。 | `--help` |
+| `AGENT#NUMBER` | 已登记的 Agent ID 和 issue 编号。Agent 不需要处于启用状态。 | `opencode#58775` |
+| `--run` | 按顺序发送 scenario 输入，然后结束 chat。`--run` 和 `--chat` 必须二选一。 | `--run` |
+| `--chat` | 准备同样的环境，然后由你自己和 Agent 对话。不会替你发送任何内容，chat 在你结束时才结束。scenario 会打印出来供参考。 | `--chat` |
+| `--registry PATH` | 用于查找 Agent 单元的注册表。默认：项目的 resources/registry.toml。 | `--registry resources/registry.toml` |
+| `--experiments-dir DIR` | 包和镜像归档的下载与解压位置。默认：项目的 experiments/。 | `--experiments-dir experiments` |
+| `--output DIR` | 记录根目录；一次运行保存到 DIR/AGENT/NUMBER/RUN_ID。默认：results/issues。 | `--output results/issues` |
+| `--env-file PATH` | 加载另一个环境文件。默认：项目的 .env。已导出的 shell 变量优先。 | `--env-file .env.testing` |
+| `--model MODEL` | 覆盖 ABB 的替换目标模型。默认：所选 provider 的配置。case.json 中的 `model` 只打印出来供对比，不会被使用。 | `--model deepseek-flash` |
+| `--timeout SECONDS` | 每轮回复的超时，正的有限秒数。默认：Agent 的运行时配置。 | `--timeout 300` |
+| `--no-view` | 用终端代替网页：`--run` 打印进度，`--chat` 像 `agentbench chat` 一样读取你的输入。默认：关闭。 | `--no-view` |
+| `--host HOST` | 查看器主机。默认：127.0.0.1。 | `--host 127.0.0.1` |
+| `--port PORT` | 查看器端口；端口被占用时改用空闲端口，0 表示自动选择。默认：8765。 | `--port 0` |
+| `--no-open` | 只打印页面地址，不打开浏览器。默认：关闭。 | `--no-open` |
+
+页面需要已构建的查看器（`cd web && npm ci && npm run build`）；`--no-view` 不需要。运行目录保存与 chat 相同的记录，另有 `issue.json`：所用的 case.json、包的地址和摘要、镜像、记录的模型与请求的模型，以及每条输入的状态。使用页面时，chat 结束后命令继续提供页面，以便查看和标记 trajectory 步骤；按 Ctrl+C 停止。使用 `--run` 时，chat 成功且每条输入都得到回复则退出码为 0；使用 `--chat` 时，chat 成功即为 0。`issue.json` 的 `mode` 记录用的是哪一种。
+
+### 示例
+
+```bash
+agentbench issues opencode#58775 --run
+agentbench issues opencode#59838 --run --no-view --timeout 300
+agentbench issues opencode#58775 --chat
 ```
 
 ## `view`

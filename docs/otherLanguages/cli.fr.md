@@ -25,6 +25,7 @@ agent exige le sous-commande add ; sdk exige list ou show. Consulter agentbench 
 | `agentbench agent add` | Importer un dépôt GitHub ou un répertoire local. Sans -b/-c : import et liste des fichiers. -b génère l’intégration ; -c certifie. Les deux peuvent être combinés. |
 | `agentbench certify` | Exécuter le budget de Cases d’un Agent adapting activé et le promouvoir à ready si tous terminent sans erreur d’invocation. Un constat du Judge ne bloque pas à lui seul la promotion ; pas de nouvelle exécution pour ready. |
 | `agentbench observe` | Exécuter une entrée native et enregistrer sorties et traces, sans génération de Case ni Judge. Requiert actuellement Docker en mode oneshot. --list et --show sont des consultations seules. |
+| `agentbench issues` | Reproduire une issue enregistrée d'un Agent référencé. Télécharger le paquet de l'issue et son image figée s'ils ne sont pas présents localement, démarrer l'Agent historique dans la page de chat, envoyer dans l'ordre les entrées du scénario, puis terminer le chat et enregistrer les traces. Aucun Judge n'est exécuté. |
 | `agentbench view` | Servir les résultats enregistrés dans le visualiseur local. Construire les ressources web d’abord. Ouvrir l’URL View complète et garder la commande active ; Ctrl+C l’arrête. |
 | `agentbench sdk list` | Lister les noms de plugins SDK découverts. Ne vérifie pas que toutes les dépendances d’exécution sont installées. |
 | `agentbench sdk show` | Charger un plugin SDK et afficher sa source, son mode d’exécution et sa sélection implicite. |
@@ -202,6 +203,42 @@ agentbench observe [AGENT] [OPTIONS]
 agentbench observe --list
 agentbench observe react-agent --input native-input.json --output results/observe --timeout 300
 agentbench observe --show results/observe/RUN_ID
+```
+
+## `issues`
+
+Reproduire une issue enregistrée d'un Agent référencé. L'issue est décrite par `issues/NUMBER/case.json` dans l'unité enregistrée de l'Agent. Pour une issue de type `rebuild`, la commande télécharge le paquet de l'issue et l'image figée dont il dépend s'ils ne sont pas déjà présents localement, démarre l'Agent historique dans la même page que `chat --view`, envoie les entrées de `scenario` une par une (la suivante n'est envoyée qu'après la réponse à la précédente), puis termine le chat et enregistre les traces. L'envoi s'arrête à la première entrée en échec. Aucun Case n'est généré et aucun Judge n'est exécuté ; la présence de l'issue se lit dans la trajectoire. Voir [Issue packages](../Issue-Packages.md) (en anglais) pour le format du paquet, les règles de téléchargement et la publication.
+
+```text
+agentbench issues AGENT#NUMBER --run [OPTIONS]
+agentbench issues AGENT#NUMBER --chat [OPTIONS]
+```
+
+| Argument | Rôle et valeur par défaut | Exemple |
+| --- | --- | --- |
+| `-h, --help` | Afficher l'aide de cette commande et quitter. | `--help` |
+| `AGENT#NUMBER` | ID de l'Agent référencé et numéro de l'issue. L'Agent n'a pas besoin d'être activé. | `opencode#58775` |
+| `--run` | Envoyer les entrées du scénario dans l'ordre, puis terminer le chat. L'un de `--run` et `--chat` est obligatoire. | `--run` |
+| `--chat` | Préparer le même environnement, puis vous laisser dialoguer vous-même avec l'Agent. Rien n'est envoyé à votre place et le chat se termine quand vous le terminez. Le scénario est affiché pour référence. | `--chat` |
+| `--registry PATH` | Registre utilisé pour trouver l'unité de l'Agent. Par défaut : resources/registry.toml du projet. | `--registry resources/registry.toml` |
+| `--experiments-dir DIR` | Emplacement de téléchargement et de décompression des paquets et des archives d'image. Par défaut : experiments/ du projet. | `--experiments-dir experiments` |
+| `--output DIR` | Racine des enregistrements ; une exécution est enregistrée dans DIR/AGENT/NUMBER/RUN_ID. Par défaut : results/issues. | `--output results/issues` |
+| `--env-file PATH` | Charger un autre fichier d'environnement. Par défaut : .env du projet. Les variables exportées du shell sont prioritaires. | `--env-file .env.testing` |
+| `--model MODEL` | Remplacer le modèle cible de substitution d'ABB. Par défaut : la configuration du fournisseur sélectionné. Le `model` de case.json est affiché pour comparaison et jamais appliqué. | `--model deepseek-flash` |
+| `--timeout SECONDS` | Délai de réponse par tour, en secondes positives finies. Par défaut : la configuration d'exécution de l'Agent. | `--timeout 300` |
+| `--no-view` | Utiliser le terminal au lieu de la page web : `--run` affiche sa progression, `--chat` lit vos tours comme `agentbench chat`. Par défaut : désactivé. | `--no-view` |
+| `--host HOST` | Hôte de la visionneuse. Par défaut : 127.0.0.1. | `--host 127.0.0.1` |
+| `--port PORT` | Port de la visionneuse ; un port occupé est remplacé par un port libre, 0 en choisit un. Par défaut : 8765. | `--port 0` |
+| `--no-open` | Afficher l'URL de la page sans ouvrir de navigateur. Par défaut : désactivé. | `--no-open` |
+
+La page nécessite la visionneuse compilée (`cd web && npm ci && npm run build`) ; `--no-view` non. Le répertoire d'exécution contient les mêmes enregistrements qu'un chat, plus `issue.json` : le case.json utilisé, l'adresse et l'empreinte du paquet, l'image, le modèle enregistré et le modèle demandé, et l'état de chaque entrée. Avec la page, la commande continue de la servir après la fin du chat afin de consulter et de marquer les étapes de la trajectoire ; appuyez sur Ctrl+C pour arrêter. Avec `--run`, le code de sortie est 0 lorsque le chat a réussi et que chaque entrée a reçu une réponse ; avec `--chat`, lorsque le chat a réussi. `issue.json` indique dans `mode` lequel des deux a été utilisé.
+
+### Exemples
+
+```bash
+agentbench issues opencode#58775 --run
+agentbench issues opencode#59838 --run --no-view --timeout 300
+agentbench issues opencode#58775 --chat
 ```
 
 ## `view`

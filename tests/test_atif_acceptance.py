@@ -3,7 +3,7 @@ import json
 from tests.atif_fixtures import fixture
 from agentbench.trajectory.atif.export import build_export, export_run
 from agentbench.trajectory.atif.validation import walk
-from agentbench.experiments.atif.acceptance import content_checks, verify
+from scripts.atif.acceptance import content_checks, verify
 
 
 def test_real_history_11_models_12_tools_two_distinct_children_and_59_checks():

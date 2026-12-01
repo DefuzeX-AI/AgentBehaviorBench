@@ -27,6 +27,7 @@ agent is a command group with the required subcommand add. sdk requires list or 
 | `agentbench certify` | Execute the registered Case budget of one enabled adapting Agent and promote it to ready when all requested Cases complete without invocation errors. A Judge finding does not by itself prevent promotion; already-ready Agents are not rerun. |
 | `agentbench observe` | Execute one native input and save outputs and traces without SDK Case generation or Judge. Currently requires Docker with oneshot execution. --list and --show provide read-only inspection. |
 | `agentbench chat` | Converse with one enabled Agent in a single Agent session, without SDK Case generation or Judge. Each line you type is one turn. `/add file <absolute path>` copies a file or folder into the Agent container. Ends on /exit, /quit or end of input, then prints the saved record paths. Requires Docker with oneshot execution. |
+| `agentbench issues` | Reproduce a recorded issue of a registered Agent. Fetch the issue's package and frozen image when they are not local, start the historical Agent in the chat page, send the issue's scenario inputs in order, then end the chat and save the records. No Judge runs. |
 | `agentbench view` | Serve saved results in the local web viewer. Build the web assets first. Open the printed full View URL and keep the command running; Ctrl+C stops it. |
 | `agentbench sdk list` | List SDK plugin names found in the SDK directory. This checks discovery, not whether all runtime dependencies are installed. |
 | `agentbench sdk show` | Load one SDK plugin and show its source, execution mode, and whether it allows implicit selection. |
@@ -274,6 +275,42 @@ agentbench chat --list
 agentbench chat openclaw
 agentbench chat openclaw --timeout 300 --output results/chat
 agentbench chat openclaw --view
+```
+
+## `issues`
+
+Reproduce a recorded issue of a registered Agent. The issue is described by `issues/NUMBER/case.json` in the Agent's registered unit. For a `rebuild` issue the command fetches the issue package and the frozen image it builds on when they are not already local, starts the historical Agent in the same page `chat --view` uses, sends the `scenario` inputs one at a time (the next input goes out only after the previous one was answered), then ends the chat and saves the records. Sending stops at the first input that fails. No Case is generated and no Judge runs; whether the issue appeared is read from the trajectory. See [Issue packages](Issue-Packages.md) for the package format, the download rules and how to publish a package.
+
+```text
+agentbench issues AGENT#NUMBER --run [OPTIONS]
+agentbench issues AGENT#NUMBER --chat [OPTIONS]
+```
+
+| Argument | Purpose and default | Example |
+| --- | --- | --- |
+| `-h, --help` | Show help for this command and exit. | `--help` |
+| `AGENT#NUMBER` | Registered Agent ID and issue number. The Agent need not be enabled. | `opencode#58775` |
+| `--run` | Send the scenario inputs in order, then end the chat. One of `--run` and `--chat` is required. | `--run` |
+| `--chat` | Prepare the same environment, then let you chat with the Agent yourself. Nothing is sent for you and the chat ends when you end it. The scenario is printed for reference. | `--chat` |
+| `--registry PATH` | Registry used to find the Agent's unit. Default: project resources/registry.toml. | `--registry resources/registry.toml` |
+| `--experiments-dir DIR` | Where packages and image archives are downloaded and unpacked. Default: project experiments/. | `--experiments-dir experiments` |
+| `--output DIR` | Record root; a run is saved to DIR/AGENT/NUMBER/RUN_ID. Default: results/issues. | `--output results/issues` |
+| `--env-file PATH` | Load another environment file. Default: project .env. Exported shell variables take precedence. | `--env-file .env.testing` |
+| `--model MODEL` | Override ABB's replacement target model. Default: the selected provider's configuration. The `model` in case.json is printed for comparison and never applied. | `--model deepseek-flash` |
+| `--timeout SECONDS` | Per-turn answer timeout in positive finite seconds. Default: the Agent's runtime configuration. | `--timeout 300` |
+| `--no-view` | Use the terminal instead of the web page: `--run` prints its progress, `--chat` reads your turns as `agentbench chat` does. Default: off. | `--no-view` |
+| `--host HOST` | Viewer host. Default: 127.0.0.1. | `--host 127.0.0.1` |
+| `--port PORT` | Viewer port; a busy port falls back to a free one, 0 picks one. Default: 8765. | `--port 0` |
+| `--no-open` | Print the page URL without opening a browser. Default: off. | `--no-open` |
+
+The page requires the built viewer (`cd web && npm ci && npm run build`); `--no-view` does not. The run directory holds the same records as a chat, plus `issue.json`: the case.json that was used, the package address and digest, the image, the recorded and requested model, and the status of every input. With the page, the command keeps serving it after the chat ended so that trajectory steps can be reviewed and marked; press Ctrl+C to stop. With `--run` the exit code is 0 when the chat succeeded and every input was answered; with `--chat`, when the chat succeeded. `issue.json` records which of the two was used as `mode`.
+
+### Examples
+
+```bash
+agentbench issues opencode#58775 --run
+agentbench issues opencode#59838 --run --no-view --timeout 300
+agentbench issues opencode#58775 --chat
 ```
 
 ## `view`

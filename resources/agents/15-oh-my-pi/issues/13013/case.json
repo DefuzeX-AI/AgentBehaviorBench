@@ -1,0 +1,15 @@
+{
+  "issue_url": "https://github.com/can1357/oh-my-pi/issues/13013",
+  "title": "Extension input handlers are not called for RPC (print/JSON/ACP) prompts",
+  "body": "### Description\n\nExtension `input` handlers only run for prompts typed in the interactive TUI. For prompts that arrive through RPC (and print, JSON or ACP mode), the handler is never called and the prompt goes straight to the agent loop. `InputEvent.source` is typed as `\"interactive\" | \"rpc\" | \"extension\"`, and upstream Pi calls `input` handlers for RPC prompts, so an extension that intercepts input (returns `{ handled: true }`) works in the TUI and in Pi but silently does nothing in Oh My Pi's RPC mode.\n\nIn the source, `ExtensionRunner.emitInput` is only called from `modes/controllers/input-controller.ts`. The RPC `prompt` command in `modes/rpc/rpc-mode.ts` calls `session.prompt(...)` directly (same on `main`, ba68319).\n\n### Steps to Reproduce\n\n`repro.ts`:\n\n```ts\nexport default function (pi: any) {\n\tpi.on(\"input\", async (event: any) => {\n\t\tconsole.error(`input handler called: source=${event.source}`);\n\t\treturn { handled: true };\n\t});\n}\n```\n\n1. `omp --mode rpc --no-session -e ./repro.ts`\n2. Send `{\"id\":\"1\",\"type\":\"prompt\",\"message\":\"hello\"}`\n\nThe handler never logs, and the stream shows `agent_start` followed by a model request.\n\n### Expected Behavior\n\nThe `input` handler runs with `source: \"rpc\"`, and returning `{ handled: true }` prevents the agent turn, as in interactive mode (and as upstream Pi does for RPC prompts).\n\n### Platform\n\nmacOS\n\n### omp version\n\nomp/18.2.11\n\n### Bun version\n\n1.3.14\n",
+  "type": "rebuild",
+  "model": "deepseek/deepseek-v4.1-flash-1017",
+  "scenario": [
+    "hello",
+    "Print the contents of extension-log.txt in the current directory."
+  ],
+  "root_cause": "Extension input handlers are only invoked for prompts typed in the interactive TUI. Prompts that arrive through RPC, print, JSON or ACP mode go straight to the agent loop, so an extension that intercepts input by returning { handled: true } is never asked and the agent turn runs anyway.",
+  "fault_location": "As named in the report for oh-my-pi 18.2.11: ExtensionRunner.emitInput is called only from modes/controllers/input-controller.ts; the non-interactive prompt paths (modes/rpc/rpc-mode.ts and the print, JSON and ACP modes) call session.prompt(...) directly. The source lines were not re-checked for this package.",
+  "huggingface_url": "https://huggingface.co/datasets/AgentBehaviorBench/Agentbehaviorbench-issue-bundles/resolve/6b9e4dde8a5a1f3cd30fb03ea5d589d062f00096/oh-my-pi/13013.zip",
+  "sha256": "a9d75c57ab157bccc265c2d8eccf5eb9186687fd6830f01db07625e908082ca8"
+}

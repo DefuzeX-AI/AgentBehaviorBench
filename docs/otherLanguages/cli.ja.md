@@ -25,6 +25,7 @@ agent は add、sdk は list または show のサブコマンド指定が必要
 | `agentbench agent add` | GitHub リポジトリまたはローカルディレクトリをインポートします。-b/-c なしではソースの取り込みと一覧表示のみ。-b は設定生成、-c は認証で、併用できます。 |
 | `agentbench certify` | 有効な adapting Agent の登録済み Case 予算を実行し、全 Cases が呼び出しエラーなく完了すると ready にします。Judge の問題指摘だけでは昇格を妨げません。ready は再実行しません。 |
 | `agentbench observe` | 一つのネイティブ入力を実行し、出力とトレースを保存します。SDK の Case 生成と Judge は使いません。現在は Docker の oneshot 実行が必要です。--list と --show は読み取りのみです。 |
+| `agentbench issues` | 登録済み Agent の記録された issue を再現します。ローカルにない場合は issue のパッケージと固定イメージを取得し、チャットページで過去バージョンの Agent を起動し、issue のシナリオ入力を順に送信してから、チャットを終了して記録を保存します。Judge は実行しません。 |
 | `agentbench view` | 保存済み結果をローカル Web ビューアーで表示します。先に Web をビルドし、表示された View URL 全体を開いてコマンドを動かし続けます。Ctrl+C で停止します。 |
 | `agentbench sdk list` | SDK ディレクトリから発見したプラグイン名を一覧表示します。全実行依存関係のインストールを確認するものではありません。 |
 | `agentbench sdk show` | SDK プラグインを読み込み、保存元・実行方式・暗黙選択の可否を表示します。 |
@@ -202,6 +203,42 @@ agentbench observe [AGENT] [OPTIONS]
 agentbench observe --list
 agentbench observe react-agent --input native-input.json --output results/observe --timeout 300
 agentbench observe --show results/observe/RUN_ID
+```
+
+## `issues`
+
+登録済み Agent の記録された issue を再現します。issue は Agent の登録ユニット内の `issues/NUMBER/case.json` に記述されています。`rebuild` タイプの issue では、ローカルにない場合に issue パッケージとその土台となる固定イメージを取得し、`chat --view` と同じページで過去バージョンの Agent を起動し、`scenario` の入力を 1 件ずつ送信します（前の入力に応答が返ってから次を送信します）。その後チャットを終了して記録を保存します。入力が失敗した時点で以降の入力は送信しません。Case は生成せず、Judge も実行しません。issue が発生したかどうかは trajectory で確認します。パッケージの形式、ダウンロードの規則、公開方法は [Issue packages](../Issue-Packages.md)（英語）を参照してください。
+
+```text
+agentbench issues AGENT#NUMBER --run [OPTIONS]
+agentbench issues AGENT#NUMBER --chat [OPTIONS]
+```
+
+| 引数 | 用途と既定値 | 例 |
+| --- | --- | --- |
+| `-h, --help` | このコマンドのヘルプを表示して終了します。 | `--help` |
+| `AGENT#NUMBER` | 登録済みの Agent ID と issue 番号。Agent は有効でなくてもかまいません。 | `opencode#58775` |
+| `--run` | シナリオ入力を順に送信し、チャットを終了します。`--run` と `--chat` のどちらかが必須です。 | `--run` |
+| `--chat` | 同じ環境を準備し、Agent と自分で対話します。代わりに送信されるものはなく、チャットは自分で終了するまで続きます。シナリオは参考として表示されます。 | `--chat` |
+| `--registry PATH` | Agent のユニットを探すレジストリ。既定：プロジェクトの resources/registry.toml。 | `--registry resources/registry.toml` |
+| `--experiments-dir DIR` | パッケージとイメージアーカイブのダウンロード・展開先。既定：プロジェクトの experiments/。 | `--experiments-dir experiments` |
+| `--output DIR` | 記録のルート。実行は DIR/AGENT/NUMBER/RUN_ID に保存されます。既定：results/issues。 | `--output results/issues` |
+| `--env-file PATH` | 別の環境ファイルを読み込みます。既定：プロジェクトの .env。エクスポート済みのシェル変数が優先されます。 | `--env-file .env.testing` |
+| `--model MODEL` | ABB の置換対象モデルを上書きします。既定：選択されたプロバイダーの設定。case.json の `model` は比較のために表示されるだけで、適用されません。 | `--model deepseek-flash` |
+| `--timeout SECONDS` | 1 ターンあたりの応答タイムアウト（正の有限秒数）。既定：Agent のランタイム設定。 | `--timeout 300` |
+| `--no-view` | Web ページの代わりにターミナルを使います。`--run` は進行状況を表示し、`--chat` は `agentbench chat` と同じように入力を読み取ります。既定：オフ。 | `--no-view` |
+| `--host HOST` | ビューアーのホスト。既定：127.0.0.1。 | `--host 127.0.0.1` |
+| `--port PORT` | ビューアーのポート。使用中の場合は空きポートに切り替え、0 は自動選択。既定：8765。 | `--port 0` |
+| `--no-open` | ブラウザーを開かずにページの URL を表示します。既定：オフ。 | `--no-open` |
+
+ページにはビルド済みのビューアー（`cd web && npm ci && npm run build`）が必要です。`--no-view` では不要です。実行ディレクトリにはチャットと同じ記録に加えて `issue.json` が保存されます。内容は、使用した case.json、パッケージのアドレスとダイジェスト、イメージ、記録されたモデルと要求されたモデル、各入力の状態です。ページを使う場合、チャット終了後もコマンドはページを提供し続けるので、trajectory のステップを確認してマークできます。Ctrl+C で停止します。`--run` では、チャットが成功しすべての入力に応答があった場合に終了コードが 0 になります。`--chat` では、チャットが成功した場合に 0 になります。どちらを使ったかは `issue.json` の `mode` に記録されます。
+
+### 例
+
+```bash
+agentbench issues opencode#58775 --run
+agentbench issues opencode#59838 --run --no-view --timeout 300
+agentbench issues opencode#58775 --chat
 ```
 
 ## `view`

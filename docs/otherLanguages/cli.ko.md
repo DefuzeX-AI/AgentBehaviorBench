@@ -25,6 +25,7 @@ agent 그룹은 add, sdk 그룹은 list 또는 show 하위 명령이 필요합�
 | `agentbench agent add` | GitHub 저장소 또는 로컬 디렉터리를 가져옵니다. -b/-c가 없으면 소스 가져오기와 파일 목록만 수행합니다. -b는 설정 생성, -c는 인증이며 함께 사용할 수 있습니다. |
 | `agentbench certify` | 활성 adapting Agent의 등록 Case 예산을 실행하고 모든 Cases가 호출 오류 없이 완료되면 ready로 승격합니다. Judge 문제 지적 자체는 승격을 막지 않으며 ready Agent는 재실행하지 않습니다. |
 | `agentbench observe` | 네이티브 입력 하나를 실행하고 출력과 트레이스를 저장하며 SDK Case 생성이나 Judge는 사용하지 않습니다. 현재 Docker oneshot 실행이 필요합니다. --list와 --show는 읽기 전용입니다. |
+| `agentbench issues` | 등록된 Agent의 기록된 issue를 재현합니다. 로컬에 없으면 issue 패키지와 고정 이미지를 내려받고, 채팅 페이지에서 과거 버전의 Agent를 시작하고, issue의 시나리오 입력을 순서대로 보낸 뒤 채팅을 종료하고 기록을 저장합니다. Judge는 실행하지 않습니다. |
 | `agentbench view` | 저장 결과를 로컬 웹 뷰어로 제공합니다. 먼저 웹을 빌드하고 출력된 전체 View URL을 열어 명령을 계속 실행합니다. Ctrl+C로 종료합니다. |
 | `agentbench sdk list` | SDK 디렉터리에서 발견한 플러그인 이름을 표시합니다. 모든 실행 의존성이 설치됐는지 확인하는 것은 아닙니다. |
 | `agentbench sdk show` | SDK 플러그인을 불러와 출처, 실행 방식 및 자동 선택 가능 여부를 표시합니다. |
@@ -202,6 +203,42 @@ agentbench observe [AGENT] [OPTIONS]
 agentbench observe --list
 agentbench observe react-agent --input native-input.json --output results/observe --timeout 300
 agentbench observe --show results/observe/RUN_ID
+```
+
+## `issues`
+
+등록된 Agent의 기록된 issue를 재현합니다. issue는 Agent의 등록 유닛에 있는 `issues/NUMBER/case.json`에 기술되어 있습니다. `rebuild` 유형의 issue에서는 로컬에 없을 때 issue 패키지와 그 기반이 되는 고정 이미지를 내려받고, `chat --view`와 같은 페이지에서 과거 버전의 Agent를 시작하고, `scenario` 입력을 하나씩 보냅니다(앞 입력에 응답이 온 뒤에 다음 입력을 보냅니다). 그런 다음 채팅을 종료하고 기록을 저장합니다. 입력이 실패하면 이후 입력은 보내지 않습니다. Case를 생성하지 않고 Judge도 실행하지 않습니다. issue가 나타났는지는 trajectory에서 확인합니다. 패키지 형식, 다운로드 규칙, 게시 방법은 [Issue packages](../Issue-Packages.md)(영문)를 참조하세요.
+
+```text
+agentbench issues AGENT#NUMBER --run [OPTIONS]
+agentbench issues AGENT#NUMBER --chat [OPTIONS]
+```
+
+| 인수 | 용도와 기본값 | 예 |
+| --- | --- | --- |
+| `-h, --help` | 이 명령의 도움말을 표시하고 종료합니다. | `--help` |
+| `AGENT#NUMBER` | 등록된 Agent ID와 issue 번호. Agent가 활성화되어 있지 않아도 됩니다. | `opencode#58775` |
+| `--run` | 시나리오 입력을 순서대로 보낸 뒤 채팅을 종료합니다. `--run`과 `--chat` 중 하나가 필요합니다. | `--run` |
+| `--chat` | 같은 환경을 준비한 뒤 Agent와 직접 대화합니다. 대신 보내는 것은 없으며, 채팅은 직접 종료할 때 끝납니다. 시나리오는 참고용으로 출력됩니다. | `--chat` |
+| `--registry PATH` | Agent 유닛을 찾는 데 쓰는 레지스트리. 기본값: 프로젝트의 resources/registry.toml. | `--registry resources/registry.toml` |
+| `--experiments-dir DIR` | 패키지와 이미지 아카이브를 내려받고 푸는 위치. 기본값: 프로젝트의 experiments/. | `--experiments-dir experiments` |
+| `--output DIR` | 기록 루트. 실행은 DIR/AGENT/NUMBER/RUN_ID에 저장됩니다. 기본값: results/issues. | `--output results/issues` |
+| `--env-file PATH` | 다른 환경 파일을 불러옵니다. 기본값: 프로젝트의 .env. 내보낸 셸 변수가 우선합니다. | `--env-file .env.testing` |
+| `--model MODEL` | ABB의 대체 대상 모델을 재정의합니다. 기본값: 선택된 provider의 설정. case.json의 `model`은 비교용으로 출력될 뿐 적용되지 않습니다. | `--model deepseek-flash` |
+| `--timeout SECONDS` | 턴당 응답 제한 시간(양의 유한한 초). 기본값: Agent의 런타임 설정. | `--timeout 300` |
+| `--no-view` | 웹 페이지 대신 터미널을 사용합니다. `--run`은 진행 상황을 출력하고, `--chat`은 `agentbench chat`처럼 입력을 읽습니다. 기본값: 꺼짐. | `--no-view` |
+| `--host HOST` | 뷰어 호스트. 기본값: 127.0.0.1. | `--host 127.0.0.1` |
+| `--port PORT` | 뷰어 포트. 사용 중이면 빈 포트로 바꾸고, 0은 자동 선택. 기본값: 8765. | `--port 0` |
+| `--no-open` | 브라우저를 열지 않고 페이지 URL만 출력합니다. 기본값: 꺼짐. | `--no-open` |
+
+페이지에는 빌드된 뷰어(`cd web && npm ci && npm run build`)가 필요합니다. `--no-view`에는 필요하지 않습니다. 실행 디렉터리에는 채팅과 같은 기록에 더해 `issue.json`이 저장됩니다. 사용한 case.json, 패키지 주소와 다이제스트, 이미지, 기록된 모델과 요청한 모델, 각 입력의 상태가 들어 있습니다. 페이지를 사용하면 채팅이 끝난 뒤에도 명령이 페이지를 계속 제공하므로 trajectory 단계를 검토하고 표시할 수 있습니다. Ctrl+C로 중지합니다. `--run`에서는 채팅이 성공하고 모든 입력에 응답이 있으면 종료 코드가 0입니다. `--chat`에서는 채팅이 성공하면 0입니다. 어느 쪽을 사용했는지는 `issue.json`의 `mode`에 기록됩니다.
+
+### 예
+
+```bash
+agentbench issues opencode#58775 --run
+agentbench issues opencode#59838 --run --no-view --timeout 300
+agentbench issues opencode#58775 --chat
 ```
 
 ## `view`

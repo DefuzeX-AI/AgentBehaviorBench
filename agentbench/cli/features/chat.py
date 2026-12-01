@@ -80,8 +80,13 @@ def _end(controller):
             print("Still removing the chat containers; please wait.", flush=True)
 
 
-def chat_in_page(agent, args, environ, *, open_page=None):
-    """Start the Agent, then open the page; Ctrl+C here also ends the chat."""
+def chat_in_page(agent, args, environ, *, open_page=None, started=None, guide=None):
+    """Start the Agent, then open the page; Ctrl+C here also ends the chat.
+
+    ``started(controller)``, when given, runs once the page is open. An issue
+    replay uses it to send its own turns and end the chat; ``guide`` replaces
+    the line that tells the user how the chat is driven.
+    """
     import webbrowser
     from agentbench.cli.viewer.chat import start_chat_viewer
     from agentbench.observe.chat import report
@@ -97,9 +102,12 @@ def chat_in_page(agent, args, environ, *, open_page=None):
             _end(controller)
             return 1
         server, url = start_chat_viewer(controller, host=args.host, port=args.port)
-        print(f"Run: {directory.name}\nView: {url}\nChat in the page; End chat there or press Ctrl+C here.", flush=True)
+        guide = guide or "Chat in the page; End chat there or press Ctrl+C here."
+        print(f"Run: {directory.name}\nView: {url}\n{guide}", flush=True)
         if not getattr(args, "no_open", False):
             (open_page or webbrowser.open)(url)
+        if started is not None:
+            started(controller)
         while not controller.ended.wait(0.5):
             pass
         report(controller.run, controller.directory)

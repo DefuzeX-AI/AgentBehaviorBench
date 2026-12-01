@@ -265,7 +265,7 @@ its actual `Agent`, `Step`, `ToolCall`, `ObservationResult`, and
 | `export.py` | Offline pipeline, source immutability checks, UTF-8, atomic final publication, and failure reports. |
 | `slim.py` | Stored form: one rule table per position, evidence pointers, and pointer checks. |
 | `agentbench/observe/tool_links.py` | Adds optional `scope_keys`; callers omitting it retain the original behavior. |
-| `agentbench/experiments/atif/__main__.py` | Thin explicit `export`, `run`, and `verify` command dispatch. |
+| `scripts/atif/__main__.py` | Thin explicit `export`, `run`, and `verify` command dispatch; run as `python -m scripts.atif` from the repository root. |
 | `runner.py` | Existing ABB runtime/adapter orchestration, configured workspace, read-only native configuration overrides, and controlled cancellation. |
 | `acceptance.py` | Rebuild comparison, source-content checks, actual file outcomes, and configured acceptance conditions. |
 | `tests/atif_fixtures.py`, `tests/test_atif_*.py` | Synthetic edge cases and the historical two-child acceptance case. |
