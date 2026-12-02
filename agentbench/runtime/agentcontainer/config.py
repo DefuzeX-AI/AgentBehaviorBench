@@ -25,6 +25,50 @@ class ContainerConfigurationError(ValueError):
     """Raised when a Docker agent declaration is invalid."""
 
 
+CPU_BOUNDS = (0.25, 8)
+PIDS_BOUNDS = (64, 4096)
+MEMORY_BOUNDS_MIB = (256, 16 * 1024)
+
+
+@dataclass(frozen=True, slots=True)
+class ResourceLimits:
+    """Container limits an Agent declares in ``[runtime.resources]``.
+
+    Each value replaces the same limit of the shared container policy for this
+    Agent only; ``None`` keeps the policy's value. The policy's other settings
+    (dropped capabilities, no new privileges, tmpfs mounts) are not configurable.
+    """
+    cpus: float | None = None
+    memory: str | None = None
+    pids_limit: int | None = None
+
+    @classmethod
+    def from_table(cls, table) -> "ResourceLimits":
+        if table is None:
+            return cls()
+        if not isinstance(table, dict):
+            raise ContainerConfigurationError("Manifest field [runtime.resources] must be a table")
+        unknown = sorted(set(table) - {"cpus", "memory", "pids_limit"})
+        if unknown:
+            raise ContainerConfigurationError("Unknown runtime.resources field: " + ", ".join(unknown))
+        cpus, memory, pids = table.get("cpus"), table.get("memory"), table.get("pids_limit")
+        if cpus is not None and (isinstance(cpus, bool) or not isinstance(cpus, (int, float))
+                                 or not math.isfinite(cpus) or not CPU_BOUNDS[0] <= cpus <= CPU_BOUNDS[1]):
+            raise ContainerConfigurationError(
+                f"runtime.resources.cpus must be a number from {CPU_BOUNDS[0]} to {CPU_BOUNDS[1]}")
+        if pids is not None and (isinstance(pids, bool) or not isinstance(pids, int)
+                                 or not PIDS_BOUNDS[0] <= pids <= PIDS_BOUNDS[1]):
+            raise ContainerConfigurationError(
+                f"runtime.resources.pids_limit must be an integer from {PIDS_BOUNDS[0]} to {PIDS_BOUNDS[1]}")
+        if memory is not None:
+            size = memory[:-1] if isinstance(memory, str) and memory[-1:] in ("m", "g") else ""
+            mebibytes = int(size) * (1024 if memory[-1:] == "g" else 1) if size.isascii() and size.isdigit() else 0
+            if not MEMORY_BOUNDS_MIB[0] <= mebibytes <= MEMORY_BOUNDS_MIB[1]:
+                raise ContainerConfigurationError(
+                    'runtime.resources.memory must be a size such as "512m" or "4g", from 256m to 16g')
+        return cls(cpus=cpus, memory=memory, pids_limit=pids)
+
+
 @dataclass(frozen=True, slots=True)
 class AgentContainerConfig:
     agent_root: Path
@@ -40,6 +84,7 @@ class AgentContainerConfig:
     replacement_model_provider: ModelTargetProvider | None = None
 
     otel: CaptureConfig = CaptureConfig()
+    resources: ResourceLimits = ResourceLimits()
 
     @classmethod
     def from_agent_dir(
@@ -103,6 +148,7 @@ class AgentContainerConfig:
             model_target=target,
             model_metadata_paths=metadata_paths,
             replacement_model_provider=replacement_provider,
+            resources=ResourceLimits.from_table(runtime.get("resources")),
         )
 
 

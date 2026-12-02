@@ -51,7 +51,7 @@ from .egress_observer import (
 )
 from .interceptor_image import LocalInterceptorImageProvider, default_interceptor_image_provider
 from .interceptor_policy import InterceptorPolicy
-from .policy import DockerPolicy, EgressSettings
+from .policy import DockerPolicy, EgressSettings, with_resource_limits
 from .session import DockerSession
 from .resources import ResourceRegistry
 from . import ownership, reaper
@@ -348,7 +348,8 @@ class DockerRuntime:
                 *network_arguments,
                 "--workdir",
                 config.workdir,
-                *self._policy.run_arguments(),
+                # An Agent's declared CPU, memory and process limits replace the policy's.
+                *with_resource_limits(self._policy.run_arguments(), config.resources),
             ]
             if interceptor is not None:
                 # Mount the interceptor certificate into the Agent container.

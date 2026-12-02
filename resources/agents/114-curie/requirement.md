@@ -26,6 +26,13 @@ The native OpenHands local runtime executes inside the ABB container; no host
 Docker socket is mounted. GPU-requiring experiments are unavailable. Running
 this deployment requires a Linux-container-capable Docker host.
 
+No dataset, starter code or paper is supplied with a request, so the dataset
+analysis step and PDF questions have no input; the workflow generates any data
+its experiment needs. Experiment code runs in the same container as the workflow,
+limited to 2 CPUs and 4 GiB of memory, which suits small experiments only. After
+the last clarification answer the workflow plans, codes, runs, verifies and
+concludes in one conversation turn that lasts several minutes or longer.
+
 ## Conversation transport
 
 Native terminal questions are returned as awaiting_user_input conversation turns.

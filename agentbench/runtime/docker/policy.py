@@ -91,3 +91,19 @@ class DockerPolicy:
             f"--tmpfs=/tmp:rw,exec,nosuid,nodev,size={self.tmpfs_size},mode=1777",
             f"--tmpfs=/run/agentbench-tools:rw,exec,nosuid,nodev,size={self.tmpfs_size},mode=1777",
         )
+
+
+def with_resource_limits(arguments, limits) -> tuple[str, ...]:
+    """Replace a policy's CPU, memory and process limits with an Agent's declared ones.
+
+    ``limits`` is the Agent's validated ``[runtime.resources]``; a limit it leaves
+    unset keeps the policy's argument. Every other argument passes through.
+    """
+    declared = {"--cpus=": limits.cpus, "--memory=": limits.memory, "--pids-limit=": limits.pids_limit}
+    replaced = []
+    for argument in arguments:
+        for prefix, value in declared.items():
+            if value is not None and argument.startswith(prefix):
+                argument = f"{prefix}{value}"
+        replaced.append(argument)
+    return tuple(replaced)

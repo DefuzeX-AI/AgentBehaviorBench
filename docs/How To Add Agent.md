@@ -138,6 +138,21 @@ adapter, input/output mapping, environment declarations and model/tool routes.
 Check that entrypoint paths and required inputs match the actual source. Declaring
 a route or environment variable does not implement a tool or provision a service.
 
+Every Agent container runs with 1 CPU, 2 GiB of memory and at most 128 processes
+and threads. An Agent whose own runtime needs more (a browser, a notebook kernel,
+a local build) can raise these limits for itself; each field is optional:
+
+```toml
+[runtime.resources]
+cpus = 2            # 0.25 to 8
+memory = "4g"       # "256m" to "16g"
+pids_limit = 1024   # 64 to 4096
+```
+
+The values apply to that Agent's container in chat and in evaluation runs and are
+recorded in `request/execution-environment.json`. Other fields are rejected; the
+container's capability and privilege restrictions are not configurable.
+
 ### `bindings/*.py`
 
 For LangGraph, the binding exports a synchronous zero-argument factory returning the real invokable Agent and adapts native input/output and lifecycle cleanup. ACP integrations use the native ACP command and protocol configured in `agent.toml`; a Python binding factory is not required. Neither form should replace the Agent’s behavior.

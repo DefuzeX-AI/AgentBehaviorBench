@@ -10,8 +10,17 @@ RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 WORKDIR /helper/OpenHands
 RUN git init && git remote add origin https://github.com/All-Hands-AI/OpenHands.git \
     && git fetch --depth=1 origin 02bc7de36dda10d890d39ac05fee16a0d55193f6 \
-    && git checkout --detach FETCH_HEAD && poetry install --only main --no-interaction \
+    && git checkout --detach FETCH_HEAD && poetry install --only main,runtime --no-interaction \
     && poetry run playwright install --with-deps chromium
+# OpenHands' local runtime expects its Poetry environment to be active: it starts
+# its action server with a bare "python" and its Jupyter kernel with "poetry run".
+# Curie calls OpenHands' interpreter by path, so nothing activates it. The runtime
+# marks the server's process tree with LOCAL_RUNTIME_MODE; only that tree gets the
+# activated OpenHands environment, and every other "python" stays Curie's.
+RUN mkdir -p /opt/openhands-shim \
+    && printf '#!/bin/sh\nif [ "$LOCAL_RUNTIME_MODE" = "1" ]; then\n  VIRTUAL_ENV=%s\n  PATH="$VIRTUAL_ENV/bin:$PATH"\n  export VIRTUAL_ENV PATH\n  exec "$VIRTUAL_ENV/bin/python" "$@"\nfi\nexec /opt/curie-venv/bin/python "$@"\n' \
+       "$(poetry env info --path)" > /opt/openhands-shim/python \
+    && chmod 755 /opt/openhands-shim/python
 WORKDIR /opt/agent/agent
 RUN ln -s /opt/agent/agent /curie
 COPY agent/curie/ ./
@@ -25,7 +34,7 @@ RUN useradd --create-home --uid 10001 agent \
     && ln -s /workspace /opt/agent/workspace && ln -s /logs /opt/agent/logs && ln -s /logs /opt/logs \
     && chmod o+x /root /root/.cache /root/.cache/pypoetry /root/.cache/pypoetry/virtualenvs \
     && chown -R agent:agent /logs /workspace /opt/agent/agent /root/.cache/pypoetry/virtualenvs
-ENV PATH=/opt/curie-venv/bin:$PATH PYTHONPATH=/opt/abb-runtime:/curie MODEL=openai/gpt-4o-mini RUNTIME=local
+ENV PATH=/opt/openhands-shim:/opt/curie-venv/bin:$PATH PYTHONPATH=/opt/abb-runtime:/curie MODEL=openai/gpt-4o-mini RUNTIME=local
 FROM dependencies
 WORKDIR /opt/agent
 COPY .abb-runtime/ /opt/abb-runtime/
