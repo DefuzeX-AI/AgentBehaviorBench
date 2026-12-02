@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.runnables import RunnableLambda
+from langchain_core.tools import tool
 
 
 @pytest.fixture
@@ -29,6 +30,15 @@ class Recorder(BaseCallbackHandler):
 
     def on_chain_end(self, outputs, **kwargs):
         self.events.append(('end', outputs))
+
+    def on_tool_start(self, serialized, input_str, *, metadata=None, **kwargs):
+        self.events.append(('tool', dict(metadata or {})))
+
+
+@tool
+def shout(text: str) -> str:
+    """Return the text in upper case."""
+    return text.upper()
 
 
 class Interview:
@@ -82,21 +92,23 @@ def test_live_callbacks_fire_from_the_suspended_workflow(bridge):
     terminal = bridge.NativeTerminal(Native)
     pending = terminal.invoke('a', config={'callbacks': [recorder], 'metadata': {'abb_input_id': '0001'}})
     assert pending['status'] == 'awaiting_user_input'
-    assert recorder.events == [('start', 'abb-native-terminal', {'abb_input_id': '0001'})]
+    # The chain stays open across both turns, so it names neither.
+    assert recorder.events == [('start', 'abb-native-terminal', {})]
     assert terminal.invoke('b') == 'ab'
     assert recorder.events[-1] == ('end', 'ab')
 
 
-def test_events_carry_the_metadata_of_the_turn_that_is_running(bridge):
+def test_calls_carry_the_metadata_of_the_turn_they_start_in(bridge):
     """One native invocation spans every turn; its inherited metadata names only the first."""
     recorder = Recorder()
 
     class Native:
         def invoke(self, text, config=None):
-            step = RunnableLambda(lambda value: value.upper())
-            first = step.invoke(text, config=config)
-            second = step.invoke(input('next? '), config=config)
-            return first + second
+            def workflow(value, config):
+                first = shout.invoke({'text': value}, config=config)
+                second = shout.invoke({'text': input('next? ')}, config=config)
+                return first + second
+            return RunnableLambda(workflow).invoke(text, config=config)
 
     terminal = bridge.NativeTerminal(Native)
     config = {'callbacks': [recorder], 'configurable': {'thread_id': 'case-1'},
@@ -104,8 +116,10 @@ def test_events_carry_the_metadata_of_the_turn_that_is_running(bridge):
     terminal.invoke('a', config=config)
     assert terminal.invoke('b', config={'callbacks': [recorder],
                                         'metadata': {'abb_input_id': '0002', 'tenant': 'a'}}) == 'AB'
-    starts = [event[2] for event in recorder.events if event[0] == 'start']
-    assert starts == [{'abb_input_id': '0001', 'tenant': 'a'}, {'abb_input_id': '0002', 'tenant': 'a'}]
+    assert [event[1] for event in recorder.events if event[0] == 'tool'] == [
+        {'abb_input_id': '0001', 'tenant': 'a'}, {'abb_input_id': '0002', 'tenant': 'a'}]
+    # The chain that contains both calls is open in both turns and names neither.
+    assert [event[2] for event in recorder.events if event[0] == 'start'] == [{}]
     # The caller's handler object and configuration are not modified.
     assert config['callbacks'] == [recorder]
 
@@ -117,13 +131,13 @@ def test_callback_manager_handlers_are_forwarded_too(bridge):
     class Native:
         def invoke(self, text, config=None):
             input('next? ')
-            return RunnableLambda(lambda value: value).invoke(text, config=config)
+            return shout.invoke({'text': text}, config=config)
 
     manager = CallbackManager(handlers=[recorder], inheritable_handlers=[recorder])
     terminal = bridge.NativeTerminal(Native)
     terminal.invoke('a', config={'callbacks': manager, 'metadata': {'abb_input_id': '0001'}})
-    assert terminal.invoke('b', config={'metadata': {'abb_input_id': '0002'}}) == 'a'
-    assert [event[2] for event in recorder.events if event[0] == 'start'] == [{'abb_input_id': '0002'}]
+    assert terminal.invoke('b', config={'metadata': {'abb_input_id': '0002'}}) == 'A'
+    assert [event[1] for event in recorder.events if event[0] == 'tool'] == [{'abb_input_id': '0002'}]
     assert manager.handlers == [recorder]
 
 

@@ -88,14 +88,29 @@ def _native_factory():
     return module.create_graph()
 
 
+_CALL_EVENTS = ('on_llm_start', 'on_chat_model_start', 'on_tool_start', 'on_retriever_start')
+
+
 def _forwarder(terminal, handler):
-    """Deliver each callback event to ``handler`` with the running turn's metadata."""
+    """Deliver each callback event to ``handler`` with the caller's metadata by turn.
+
+    A model, tool or retriever call reports the metadata of the turn it starts
+    in. A chain run is a container that can stay open across turns (the graph
+    itself, the node suspended in ``input()``), so it reports none of the
+    caller's per-turn metadata rather than the first turn's.
+    """
     from langchain_core.callbacks import BaseCallbackHandler
 
     def forward(name):
         def event(self, *args, **kwargs):
             if 'metadata' in kwargs:
-                kwargs['metadata'] = {**(kwargs['metadata'] or {}), **terminal._metadata}
+                metadata = dict(kwargs['metadata'] or {})
+                if name in _CALL_EVENTS:
+                    metadata.update(terminal._metadata)
+                else:
+                    for key in terminal._caller_keys:
+                        metadata.pop(key, None)
+                kwargs['metadata'] = metadata
             return getattr(handler, name)(*args, **kwargs)
         return event
 
@@ -113,7 +128,8 @@ def _turn_callbacks(terminal, config):
 
     The native workflow is invoked once and outlives the turn that started it,
     so the metadata LangChain inherits from that invocation names only the
-    first turn. The handlers themselves are neither copied nor changed.
+    first turn, and a later call would be recorded under a parent run of
+    another turn. The handlers themselves are neither copied nor changed.
     """
     callbacks = (config or {}).get('callbacks')
     if not callbacks:
@@ -151,6 +167,7 @@ class NativeTerminal:
         self._answers = queue.Queue()
         self._output = []
         self._metadata = {}
+        self._caller_keys = set()
         self._finished = False
         self._turn = threading.Lock()
 
@@ -161,6 +178,7 @@ class NativeTerminal:
                 raise RuntimeError('Native workflow has ended; start a new session')
             self._output = []
             self._metadata = dict((config or {}).get('metadata') or {})
+            self._caller_keys.update(self._metadata)
             if self._thread is None:
                 self._start(text, _turn_callbacks(self, config))
             else:
