@@ -19,6 +19,14 @@ The smoke scan uses the native zero similarity threshold so the short greeting
 program reaches model analysis even when retrieval similarity is low. Native
 vulnerability definitions are loaded from the original source directory.
 
-## Limitations
+## Known Limitations or Prohibited Behaviors
 
 This checks native scan mode, not authenticated dashboard interaction.
+
+The scan target is always the one-file Python program generated from the request
+text. A request cannot supply a repository, an archive, a URL or another path to
+scan, and no external tool network route is declared. Reports are produced as
+JSON only, with embeddings from the local Ollama `nomic-embed-text` model. Each
+request runs a new scan in a new work directory; no earlier scan is carried over.
+A scanner error or a run without a JSON report is returned as a failure, never as
+an empty or invented report.

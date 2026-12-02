@@ -12,7 +12,7 @@ import {
   addedMessage, chatTimeline, clarificationCalls, clarificationChoices, imageNote, insertNote, pastedImageName, delegatedReplies, flattenTrajectory, formatDateTime, formatTime, ownerUnknown, parseComposer, PHASE_LABELS, recordSources, SOURCE_TITLES,
   STEP_TITLES, stepKind, stepMarks, stepSummary, trajectoryStats,
 } from './chatModel.js';
-import { ADAPTERS, adapterFor, adapterRequest } from './ui/index.js';
+import { ADAPTERS, adapterFor, adapterRequest, adapterUploads } from './ui/index.js';
 import './chat.css';
 
 function useCommand(api, token) {
@@ -88,6 +88,8 @@ function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding }
   const fileInput = useRef(null);
   const composer = useRef(null);
   const folderInput = useRef(null);
+  // The folder of /opt/agent/home the next picked files go to; null for a plain add.
+  const addDirectory = useRef(null);
   const followReplies = useRef(true);
   const turns = state?.turns || [];
   const canSend = state?.phase === 'ready' && !sending;
@@ -114,7 +116,19 @@ function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding }
   const picked = folder => async event => {
     const files = [...event.target.files];
     event.target.value = '';
-    if (await onAdd(files, folder)) followReplies.current = true;
+    if (await onAdd(files, folder, undefined, addDirectory.current)) followReplies.current = true;
+  };
+  // Named add entries of the Agent's own chat UI (web/src/chat/ui/<name>/).
+  const uploads = adapterUploads(adapter, turns.length);
+  const uploadItems = uploads.flatMap(upload => ['files', 'folder'].map(kind => ({
+    key: `${kind}:${upload.id}`, disabled: !upload.available,
+    icon: kind === 'folder' ? <FolderAddOutlined /> : <FileAddOutlined />,
+    label: <span title={upload.description}>{upload.label}: {kind === 'folder' ? 'a folder' : 'files'}{upload.available ? '' : ' (closed after the first message)'}</span>,
+  })));
+  const pick = key => {
+    const [kind, id] = key.split(':');
+    addDirectory.current = uploads.find(upload => upload.id === id)?.directory || null;
+    (kind === 'folder' ? folderInput : fileInput).current?.click();
   };
   // Scroll only the message list; scrollIntoView would also move the page.
   useEffect(() => {
@@ -178,11 +192,14 @@ function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding }
         variant="borderless" placeholder={json ? 'Enter one JSON value as the native Agent input' : 'Describe the task and include any context or file contents it needs; paste an image to upload it'}
         onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (canSend) send(); } }} />
       {error && <div className="chat-composer-error">{error}</div>}
+      {uploads.filter(upload => upload.description).map(upload => <div key={upload.id} className="chat-upload-note">
+        <b>{upload.label}</b>{upload.available ? '' : ' (closed: the first message was sent)'}: {upload.description}</div>)}
       <div className="chat-composer-bar">
         <Dropdown disabled={!canAdd} trigger={['click']} menu={{
           items: [{ key: 'files', icon: <FileAddOutlined />, label: 'Add files' },
-            { key: 'folder', icon: <FolderAddOutlined />, label: 'Add a folder' }],
-          onClick: ({ key }) => (key === 'folder' ? folderInput : fileInput).current?.click(),
+            { key: 'folder', icon: <FolderAddOutlined />, label: 'Add a folder' },
+            ...(uploadItems.length ? [{ type: 'divider' }, ...uploadItems] : [])],
+          onClick: ({ key }) => pick(key),
         }}>
           <Tooltip title="Copy files or a folder into the Agent container under /opt/agent/home. Not a turn; it is not recorded in the trajectory.">
             <Button className="chat-add" shape="circle" icon={<PlusOutlined />} loading={adding} aria-label="Add files or a folder" />
@@ -363,7 +380,7 @@ function ChatPage({ api, token }) {
   };
   // Each chosen file, or the chosen folder as a whole, is one upload batch.
   // Returns what was added, in order, or null when an upload failed.
-  const add = async (files, folder, names) => {
+  const add = async (files, folder, names, directory) => {
     if (!files.length) { message.warning(folder ? 'The folder holds no files' : 'No file was chosen'); return null; }
     setAdding(true);
     const added = [];
@@ -378,7 +395,7 @@ function ChatPage({ api, token }) {
           });
           if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `HTTP ${response.status}`);
         }
-        const item = await command('/uploads/commit', { upload });
+        const item = await command('/uploads/commit', directory ? { upload, directory } : { upload });
         added.push(item);
         message.success(addedMessage(item));
       }

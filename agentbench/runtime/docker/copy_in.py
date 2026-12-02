@@ -13,6 +13,7 @@ folder are copied as links, never followed, so no other host content is read.
 from __future__ import annotations
 
 import os
+import re
 import tarfile
 import tempfile
 import time
@@ -63,8 +64,9 @@ def measure(source: Path) -> tuple[int, int]:
 def archive(source: Path, name: str, uid: int, gid: int, target, *, parent: str | None = None) -> None:
     """Write ``source`` as ``name`` into a tar owned by ``uid:gid``.
 
-    With ``parent``, the archive also creates that directory and puts
-    ``name`` inside it, for a container that does not have it yet.
+    With ``parent``, the archive also creates that directory (each level of
+    a nested ``a/b``) and puts ``name`` inside it, for a container that does
+    not have it yet.
     """
     def owned(info: tarfile.TarInfo) -> tarfile.TarInfo:
         info.uid, info.gid, info.uname, info.gname = uid, gid, "", ""
@@ -77,9 +79,11 @@ def archive(source: Path, name: str, uid: int, gid: int, target, *, parent: str 
 
     with tarfile.open(fileobj=target, mode="w", format=tarfile.PAX_FORMAT) as tar:
         if parent:
-            directory = tarfile.TarInfo(parent)
-            directory.type, directory.mtime = tarfile.DIRTYPE, int(time.time())
-            tar.addfile(owned(directory))
+            levels = PurePosixPath(parent).parts
+            for depth in range(1, len(levels) + 1):
+                directory = tarfile.TarInfo("/".join(levels[:depth]))
+                directory.type, directory.mtime = tarfile.DIRTYPE, int(time.time())
+                tar.addfile(owned(directory))
             name = f"{parent}/{name}"
         tar.add(source, arcname=name, recursive=True, filter=owned)
 
@@ -130,12 +134,18 @@ def free_name(commands, container, name, parent=ADD_DIRECTORY):
     raise CopyInError(f"No free name for {name} under {parent} after 100 attempts")
 
 
-def copy_into(commands, container, source, *, parent=ADD_DIRECTORY, limit=MAX_ADD_BYTES) -> AddedPath:
+def copy_into(commands, container, source, *, parent=ADD_DIRECTORY, directory=None,
+              limit=MAX_ADD_BYTES) -> AddedPath:
     """Copy one host file or folder into ``parent`` of a running container.
 
-    ``parent``'s own parent must exist; ``parent`` itself is created, owned by
-    the container user, when it is missing.
+    ``directory`` names a folder of ``parent`` to copy into instead, for an
+    Agent whose workflow reads one kind of material from a fixed place. Missing folders below the Agent root are
+    created, owned by the container user.
     """
+    if directory:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", str(directory)):
+            raise CopyInError(f"Not a plain folder name: {directory!r}")
+        parent = str(PurePosixPath(parent, directory))
     source = Path(source)
     if not source.is_absolute():
         raise CopyInError(f"Give an absolute path: {source}")
@@ -150,12 +160,16 @@ def copy_into(commands, container, source, *, parent=ADD_DIRECTORY, limit=MAX_AD
     wait_running(commands, container)
     uid, gid = _number(commands, container, "-u"), _number(commands, container, "-g")
     name = free_name(commands, container, source.name or "added", parent)
-    destination = PurePosixPath(parent)
-    create = None if _has_directory(commands, container, parent) else destination.name
+    # The deepest folder that already exists receives the archive; the archive
+    # itself creates the missing levels below it.
+    target, missing = PurePosixPath(parent), []
+    # The Agent root is every Agent's working directory, so it is not probed.
+    while str(target) not in (AGENT_ROOT, "/") and not _has_directory(commands, container, str(target)):
+        missing.insert(0, target.name)
+        target = target.parent
     with tempfile.TemporaryFile() as tar:
-        archive(source, name, uid, gid, tar, parent=create)
+        archive(source, name, uid, gid, tar, parent="/".join(missing) or None)
         tar.seek(0)
-        target = destination.parent if create else destination
         result = commands.run(["cp", "-a", "-", f"{container}:{target}"], stdin=tar,
                               timeout=COPY_SECONDS + size / COPY_BYTES_PER_SECOND)
     if result.returncode != 0:

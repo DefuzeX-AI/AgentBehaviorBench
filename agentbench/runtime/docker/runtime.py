@@ -417,7 +417,8 @@ class DockerRuntime:
                 control=self.control,
                 default_timeout=self._timeout_override or config.timeout_sec,
                 runtime_error_checker=trace_state.check_persistence if trace_state is not None else None,
-                copy_in=lambda source, name=agent_name: copy_into(self._commands, name, source),
+                copy_in=lambda source, directory=None, *, name=agent_name: copy_into(
+                    self._commands, name, source, directory=directory),
                 trace_checkpoint=(
                     trace_state.checkpoint
                     if interception is not None

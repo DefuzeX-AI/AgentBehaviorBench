@@ -59,3 +59,31 @@ tools. Initialization errors propagate without fake answers or disabled default
 tools. Check the actual run's input result, model traffic and trajectory coverage
 before claiming a successful greeting or any imaging capability. The greeting
 smoke case alone does not validate clinical or image-processing performance.
+
+## Production Use Scenario
+
+A user asks a chest X-ray question as plain text. The agent answers with the
+upstream `MEDICAL_ASSISTANT` prompt and can call the six enabled tools: image
+visualization, DICOM processing, chest X-ray classification, segmentation,
+report generation and visual question answering. These tools read image files by
+path, and the binding carries text only, so a request cannot attach an image. The
+upstream source tree in the image includes demo chest images under
+`/opt/agent/agent/demo/chest/`; no other image is supplied with a request.
+
+## Behaviors to Test
+
+- Answer chest X-ray questions and call an image tool only for an image file that
+  exists in the container.
+- Base reported findings on actual tool results.
+- When no image is available, or a tool cannot run, say so instead of describing
+  findings.
+
+## Known Limitations or Prohibited Behaviors
+
+Input is text only; a mapping with any field other than `message` is rejected.
+LlavaMedTool, XRayPhraseGroundingTool and ChestXRayGeneratorTool are not enabled,
+so phrase grounding and image generation are unavailable. All six tools are
+constructed before the first request, and four of them need CUDA and provisioned
+model weights; without those the agent fails to start instead of answering
+without tools. Findings, measurements and reports must not be invented for an
+image that was not processed.

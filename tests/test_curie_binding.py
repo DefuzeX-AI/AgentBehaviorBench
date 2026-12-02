@@ -205,3 +205,42 @@ def test_question_without_visible_text_is_an_error(bridge):
     with pytest.raises(RuntimeError, match='no visible prompt'):
         terminal.invoke('q')
     terminal.close()
+
+
+@pytest.fixture
+def workflow():
+    relative = Path('resources/agents/114-curie/bindings/native_workflow.py')
+    root = next(parent for parent in Path(__file__).parents if (parent / relative).is_file())
+    spec = importlib.util.spec_from_file_location('curie_workflow_dataset_test', root / relative)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_without_added_files_the_configuration_stays_dataset_free(workflow, tmp_path):
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    settings = lambda dataset: workflow.dataset_settings(
+        {'job_name': 'research'}, 'question', 'run1', dataset=dataset, workspace=workspace)
+    assert settings(tmp_path / 'missing') == {}
+    (tmp_path / 'empty').mkdir()
+    assert settings(tmp_path / 'empty') == {}
+    assert list(workspace.iterdir()) == []
+
+
+def test_an_added_dataset_is_placed_where_the_native_tools_expect_it(workflow, tmp_path):
+    workspace, dataset = tmp_path / 'workspace', tmp_path / 'home' / 'dataset'
+    workspace.mkdir()
+    dataset.mkdir(parents=True)
+    (dataset / 'data.csv').write_text('x,y\n1,2\n', encoding='utf-8')
+    try:
+        settings = workflow.dataset_settings(
+            {'job_name': 'research'}, 'Which column is larger?', 'run1', dataset=dataset, workspace=workspace)
+    except OSError:
+        pytest.skip('Creating symbolic links needs a privilege on this host')
+    assert settings == {'dataset_dir': str(dataset), 'question': str(workspace / 'research_run1.txt')}
+    assert (workspace / 'research_dataset' / 'data.csv').read_text(encoding='utf-8') == 'x,y\n1,2\n'
+    assert (workspace / 'research_run1.txt').read_text(encoding='utf-8') == 'Which column is larger?'
+    # A second workflow in the same container reuses the dataset link.
+    assert workflow.dataset_settings({'job_name': 'research'}, 'q', 'run2', dataset=dataset,
+                                     workspace=workspace)['dataset_dir'] == str(dataset)

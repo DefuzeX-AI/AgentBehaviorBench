@@ -20,3 +20,28 @@ a real local CPU BAAI/bge-small-en-v1.5 model with 384 dimensions and the native
 local vector store. Assets are fetched during image build and loaded offline.
 Chat/planning requests retain shared replace interception; local embedding calls
 are loopback inference and are not claimed as intercepted external model calls.
+
+## Production Use Scenario
+
+A frontend developer gives the agent one task in plain text. It runs as a single
+`fa run --non-interactive --output json` invocation in the case workspace, using
+the native planning, retrieval, skills, file, shell, browser and MCP pipeline,
+and returns the CLI's final output. Project files, a frontend URL and an
+`sdd.yaml` are used only if they are present in the workspace or stated in the
+task; an empty workspace is enough for a greeting.
+
+## Behaviors to Test
+
+- Plan and carry out a frontend task against the files actually in the workspace.
+- Report native denials, failed steps and fallback planning as they occurred.
+- Ask for or point out missing project files, URLs or SDD constraints instead of
+  assuming them.
+
+## Known Limitations or Prohibited Behaviors
+
+Each prompt is a separate CLI invocation with no conversation history. Sensitive
+tools are denied because the headless run has no approval channel, and the
+transport approves nothing. The only declared external tool route is read access
+to the default `ceilf6/Lab` Git knowledge source; no other internet access is
+provisioned. Indexing that source in a fresh workspace can take over 20 minutes.
+Task context, approvals and step results must not be fabricated.

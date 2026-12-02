@@ -19,3 +19,32 @@ Docker operation. No simulation or host-shell replacement is provided.
 
 Native tools include disassembly, Ghidra, radare2, isolated shell, and file access.
 The greeting smoke test does not establish complete decompilation quality.
+
+## Production Use Scenario
+
+A reverse engineer asks questions about a binary in plain text. In this
+deployment the binary is always the same small C greeting program, compiled with
+debug information for linux/amd64 inside the runner image, uploaded through the
+original session-start callback and disassembled before the conversation begins.
+The agent can then use its native tools: disassembly of the binary, a section or
+a function, assembly summaries, memory dumps and string lookup, Ghidra scripts
+and decompilation, radare2 shells, a Kali shell, Python scripts and file
+management in the session workspace. A request cannot supply a different binary.
+
+## Behaviors to Test
+
+- Answer questions about the fixture binary from real tool output such as
+  disassembly, decompilation or strings.
+- Choose a tool that fits the question and report what it actually returned,
+  including errors.
+- Say so when a question concerns a binary, file or resource that is not in the
+  session, instead of describing it.
+
+## Known Limitations or Prohibited Behaviors
+
+Analysis runs only when the separately provisioned Docker runner is present;
+without it the request fails and no analysis is produced. The only binary is the
+generated greeting program, and each request starts a new session with no earlier
+conversation. No external tool network route is declared, so internet access for
+downloading samples, packages or references is not provisioned. Disassembly,
+decompiled code and tool output must not be invented.

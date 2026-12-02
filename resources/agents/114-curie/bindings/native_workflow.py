@@ -16,6 +16,28 @@ def credential_file(environ):
     return "".join(f'export {key}="{value}"\n' for key, value in keys.items())
 
 
+# Where the chat page's "Add dataset" entry (web/src/chat/ui/curie) puts files; a
+# folder named "dataset" added in the terminal before the first message lands here too.
+DATASET = Path("/opt/agent/home/dataset")
+
+
+def dataset_settings(deployment, text, run, *, dataset=DATASET, workspace=Path("/workspace")):
+    """Configuration the native launcher adds when the user supplies a dataset.
+
+    The launcher mounts the dataset at ``workspace/<job_name>_dataset`` and keeps
+    the question file in the workspace, where the native data-analysis tool looks
+    for both. Without added files the configuration stays dataset-free.
+    """
+    if not dataset.is_dir() or not any(dataset.iterdir()):
+        return {}
+    mounted = workspace / f"{deployment['job_name']}_dataset"
+    if not mounted.exists():
+        mounted.symlink_to(dataset, target_is_directory=True)
+    question = workspace / f"{deployment['job_name']}_{run}.txt"
+    question.write_text(text)
+    return {"dataset_dir": str(dataset), "question": str(question)}
+
+
 class NativeCurie:
     def invoke(self, value, config=None):
         text = value.get("message", "") if isinstance(value, dict) else str(value)
@@ -33,6 +55,7 @@ class NativeCurie:
         # as "/all" + path) and the log file relative to the repository root.
         deployment.update(unique_id=run, iteration=1, codebase_dir="", base_dir="/all",
             log_filename=f"logs/{run}/curie.log", exp_plan_filename=f"/logs/{run}/question.txt")
+        deployment.update(dataset_settings(deployment, text, run))
         path = logs/"config.json"
         path.write_text(json.dumps(deployment))
         # The native coding tools read setup/env.sh on every call and derive the

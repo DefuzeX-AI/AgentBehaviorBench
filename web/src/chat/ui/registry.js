@@ -1,13 +1,22 @@
 // Agent-specific chat UI.
 //
 // Each folder under web/src/chat/ui/ is one adapter. Its index.js default-exports
-//   { id, agents, readRequest, Request }
+//   { id, agents, readRequest, Request, uploads }
+// Only id and agents are required.
 // - agents: the registry Agent IDs the adapter serves;
 // - readRequest(call): turns the turn's clarification tool call into the
 //   adapter's own request object, or returns null to fall back to option buttons;
 // - Request: a React component rendering that request, with props
 //   { request, active, disabled, onSubmit(text) }. onSubmit sends the text as
 //   the next turn, exactly like a typed message.
+// - uploads: named entries in the page's add menu, for an Agent whose workflow
+//   reads one kind of material from a fixed place. Each is
+//   { id, label, directory, description, beforeFirstTurn }: the picked files are
+//   copied into /opt/agent/home/<directory>/ and the description is shown above
+//   the message box. With beforeFirstTurn the entry is disabled once a message
+//   has been sent. This is a page convenience, not an enforced rule: the plain
+//   add entries and the terminal can still place files anywhere under
+//   /opt/agent/home at any time.
 // ui/index.js discovers the folders, so adding an adapter needs no other edit.
 
 export function adapterFor(adapters, agentId) {
@@ -17,10 +26,19 @@ export function adapterFor(adapters, agentId) {
 
 // The adapter's request for a turn's clarification call, or null.
 export function adapterRequest(adapter, call) {
-  if (!adapter || !call) return null;
+  if (typeof adapter?.readRequest !== 'function' || !call) return null;
   try {
     return adapter.readRequest(call) || null;
   } catch {
     return null;
   }
+}
+
+// The adapter's named add-menu entries, each with whether it still takes files.
+export function adapterUploads(adapter, turnsSent) {
+  const uploads = Array.isArray(adapter?.uploads) ? adapter.uploads : [];
+  return uploads
+    .filter(upload => upload && /^[a-z][a-z0-9_-]*$/.test(upload.id || '') && upload.label
+      && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(upload.directory || ''))
+    .map(upload => ({ ...upload, available: !(upload.beforeFirstTurn && turnsSent > 0) }));
 }

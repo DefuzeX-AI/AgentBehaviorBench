@@ -130,8 +130,11 @@ class ChatController:
                 handle.write(chunk)
                 remaining -= len(chunk)
 
-    def commit(self, upload_id):
-        """Copy one staged file or folder into the Agent container and drop the staging copy."""
+    def commit(self, upload_id, directory=None):
+        """Copy one staged file or folder into the Agent container and drop the staging copy.
+
+        ``directory`` is a folder of the added-files location to copy into.
+        """
         with self.lock:
             staged = self._uploads.pop(str(upload_id or ""), None)
             if staged is None:
@@ -143,7 +146,7 @@ class ChatController:
             entries = list(staged[0].iterdir())
             if len(entries) != 1:
                 raise ValueError("An upload must hold exactly one file or folder")
-            return self.chat.add_path(entries[0])
+            return self.chat.add_path(entries[0], directory) if directory else self.chat.add_path(entries[0])
         finally:
             shutil.rmtree(staged[0], ignore_errors=True)
 

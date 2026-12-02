@@ -65,7 +65,8 @@ def build_chat_handler(controller, token):
                     return self._upload()
                 payload = read_command(self.headers, self.rfile)
                 if path == API + "/uploads/commit":
-                    return self._json(controller.commit(payload.get("upload")), HTTPStatus.CREATED)
+                    return self._json(controller.commit(payload.get("upload"), payload.get("directory")),
+                                      HTTPStatus.CREATED)
                 if path == API + "/turns":
                     if "input" not in payload:
                         raise ValueError("A turn needs an input")

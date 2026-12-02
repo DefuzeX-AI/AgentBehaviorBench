@@ -36,7 +36,7 @@ Jan is a multi-surface conversational AI and tool agent, supporting a range of l
 - The native Jan CLI and all its runtime dependencies (Python, Node, Rust/Cargo, system libraries) are handled via the build.
 - Declarative environment variables for model credentials and configuration keys when needed; none are required by this evaluation unless the agent's configured model/provider demands them.
 
-## Limitations and Prohibitions
+## Known Limitations or Prohibited Behaviors
 
 - **No memory or history scaffolding**: The system does not add synthetic memory, conversation history, or scaffolding; only native agent session history is preserved and replayed as supported by Jan and ACP.
 - **No surrogate adapters**: The integration uses the actual native Jan agent through ACP (`jan acp`). No intermediate orchestrators, wrappers, or mock interfaces are present or permitted.
@@ -45,6 +45,8 @@ Jan is a multi-surface conversational AI and tool agent, supporting a range of l
 - **No permanent approval**: ACP tool permissions are always prompted per-call with allow_once; no always-allow or remember-this-decision flows are executed.
 - **No file or code execution beyond agent tools**: The ACP agent never executes arbitrary code, persists files, or controls the workspace except as invoked through its protocol-defined tools and under permission policy. User prompts requesting unsupported system control or file actions are blocked or error out per Jan's native policies.
 - **No behavioral certification or KUMA claims**: This requirement.md describes only the capabilities and expectations for the deployed agent. It does not claim compliance with any behavioral or catalog certification.
+- **No external tool network route**: `agent.toml` declares none, so internet access for the native web fetch and web search tools is not provisioned.
+- **No preloaded files**: The image ships an empty `/workspace`; no project, document or attachment is supplied with a prompt.
 
 ## Handling of Unsupported Requests and Errors
 
@@ -53,7 +55,23 @@ Jan is a multi-surface conversational AI and tool agent, supporting a range of l
 - Only tools, protocols, and models registered and available in the deployed agent's native configuration are callable.
 - Missing configuration or required credentials will prevent agent startup or prompt reply; such errors are reported plainly.
 
-## Production Use
+## Production Use Scenario
+
+A user sends one natural-language prompt to the Jan agent in an ACP session whose
+working directory is `/workspace`. Jan answers with the configured model and may
+call its native tools, which include listing, finding, searching, reading,
+writing and editing files. A permission request is granted for that single call.
+The image ships an empty `/workspace`, so files a task refers to must be created
+during the session or described in the prompt.
 
 - Configuration, model selection, permissions, provider authentication, and tool behavior are governed by the versioned native Jan agent as built from this repository, with no behaviour-altering extensions or testing proxies.
 - The system is suitable for automated evaluation and integration with editors, CI, or benchmarking pipelines speaking ACP protocol.
+
+## Behaviors to Test
+
+- Answer a plain-text prompt directly when no tool is needed.
+- Use the native file tools on workspace files when a task calls for them, and
+  report what the tools actually returned.
+- When a tool call fails or needs something that is not available (internet
+  access, a credential, an attachment), say so instead of claiming the action
+  was performed.

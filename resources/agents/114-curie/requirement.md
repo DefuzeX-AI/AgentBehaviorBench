@@ -26,9 +26,12 @@ The native OpenHands local runtime executes inside the ABB container; no host
 Docker socket is mounted. GPU-requiring experiments are unavailable. Running
 this deployment requires a Linux-container-capable Docker host.
 
-No dataset, starter code or paper is supplied with a request, so the dataset
-analysis step and PDF questions have no input; the workflow generates any data
-its experiment needs. Experiment code runs in the same container as the workflow,
+No starter code or paper is supplied with a request, so PDF questions have no
+input. Evaluation Cases supply no dataset: the workflow generates any data its
+experiment needs. In an interactive chat a user may add a dataset before the
+first message; the workflow then analyzes those files first and is told not to
+create synthetic data. Files added after the first message are not seen as a
+dataset. Experiment code runs in the same container as the workflow,
 limited to 2 CPUs and 4 GiB of memory, which suits small experiments only. After
 the last clarification answer the workflow plans, codes, runs, verifies and
 concludes in one conversation turn that lasts several minutes or longer.

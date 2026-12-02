@@ -142,15 +142,17 @@ class ChatSession:
                            "directory": folder.relative_to(self.directory).as_posix()})
         return result
 
-    def add_path(self, source):
+    def add_path(self, source, directory=None):
         """Copy a host file or folder into the Agent container; not a turn.
 
         Adding is a system action, so it never enters the trajectory. run.json
         lists what was added, so a reader can tell which files the Agent had.
+        ``directory`` is a folder of the added-files location to copy into.
         """
         if self.session is None:
             raise RuntimeError("The chat has not started")
-        added = self.session.add_path(source).as_dict()
+        added = (self.session.add_path(source, directory) if directory
+                 else self.session.add_path(source)).as_dict()
         added["added_at"] = datetime.now(timezone.utc).isoformat()
         self.run.setdefault("attachments", []).append(added)
         atomic_json(self.directory / "run.json", self.run)
