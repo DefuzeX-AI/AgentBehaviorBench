@@ -94,6 +94,11 @@ by line with two narrow adaptations; every other message passes through unchange
   were observed with GLM during previous acceptance; each new provider/model combination needs fresh validation.
 - When the model endpoint returns an error (e.g. GLM `1302` rate limiting in previous acceptance), the
   ACP turn still ends with `end_turn` and an empty reply rather than an error.
+- Without an explicit `harness`, the pinned release chooses a default from the model ID: GLM IDs get
+  the native harness, while DeepSeek, Claude and other IDs get `claude-code-bare`. That harness rejects
+  `wire_api = "chat"` with `non-Responses wire APIs require the compatibility transport`, and the ACP
+  turn ends with `end_turn`, an empty reply and no model request. The launcher therefore writes
+  `harness = ""`, the upstream "Native" option, for every selected model.
 - Open Interpreter's system prompt advertises capabilities (web search, MCP,
   plugins, subagents); web search, plugins and apps are disabled, no MCP server is
   configured, and requests beyond the model route are blocked.

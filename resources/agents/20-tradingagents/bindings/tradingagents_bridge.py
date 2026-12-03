@@ -31,11 +31,13 @@ Boundary adaptations only:
   parseable rating). Reports keep their native names; nothing is relabeled or
   synthesized. Native exceptions propagate unchanged as failures.
 - Deployment settings arrive exclusively through ``TRADINGAGENTS_*`` environment
-  variables folded into ``DEFAULT_CONFIG`` at package import (provider
-  ``openai_compatible`` against the configured chat-completions backend, one
-  debate and one risk round, and the credential under the
-  ``OPENAI_COMPATIBLE_API_KEY`` environment variable name). No endpoint, model or
-  key appears in this file; a non-empty adapter context is rejected. The vendor
+  variables that the unit's Dockerfile sets and the package folds into
+  ``DEFAULT_CONFIG`` at import (provider ``openai_compatible`` against the
+  intercepted chat-completions route, placeholder model IDs that the
+  interceptor replaces with the ABB-selected model, one debate and one risk
+  round, and the credential under the ``OPENAI_COMPATIBLE_API_KEY`` environment
+  variable name). No endpoint, model or key appears in this file; a non-empty
+  adapter context is rejected. The vendor
   chain is the native default (yfinance; sec_edgar,yfinance; fred; polymarket)
   unchanged.
 

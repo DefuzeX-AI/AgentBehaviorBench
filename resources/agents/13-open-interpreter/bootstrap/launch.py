@@ -43,6 +43,14 @@ def config_toml(base_url: str, model: str) -> str:
         # per-session apply_patch helper directory Open Interpreter prepends
         # to PATH; shell tools therefore run as non-login `bash -c`.
         "allow_login_shell = false",
+        # Without an explicit harness the pinned release picks a default from the
+        # model ID: GLM IDs get the native harness, while DeepSeek, Claude and
+        # other IDs get "claude-code-bare", which rejects wire_api = "chat" with
+        # "non-Responses wire APIs require the compatibility transport". ACP then
+        # ends the turn with end_turn and an empty reply, before any model request.
+        # "" is the upstream "Native" harness option, so tools and behavior stay
+        # native for every selected model.
+        'harness = ""',
     ]
     lines.append(f"model_context_window = {CONTEXT_LIMIT}")
     lines += [

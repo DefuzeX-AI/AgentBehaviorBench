@@ -3,16 +3,17 @@ import {
   ArrowsAltOutlined, CodeOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, DownOutlined, FlagFilled,
   FileAddOutlined, FolderAddOutlined, FolderOutlined, InfoCircleOutlined, MessageOutlined, PaperClipOutlined, PlusOutlined,
   PoweroffOutlined, QuestionCircleOutlined, RightOutlined,
-  RobotOutlined, SendOutlined, SettingOutlined, UserOutlined,
+  RobotOutlined, SettingOutlined, UserOutlined,
 } from '@ant-design/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import ReplayMessage from '../cases/ReplayMessage.jsx';
 import useLiveJson from '../useLiveJson.js';
 import {
-  addedMessage, chatTimeline, clarificationCalls, clarificationChoices, imageNote, insertNote, pastedImageName, delegatedReplies, flattenTrajectory, formatDateTime, formatTime, ownerUnknown, parseComposer, PHASE_LABELS, recordSources, SOURCE_TITLES,
+  addedMessage, chatTimeline, clarificationCalls, clarificationChoices, delegatedReplies, flattenTrajectory, formatDateTime, formatTime, ownerUnknown, PHASE_LABELS, recordSources, SOURCE_TITLES,
   STEP_TITLES, stepKind, stepMarks, stepSummary, trajectoryStats,
 } from './chatModel.js';
 import { ADAPTERS, adapterFor, adapterRequest, adapterUploads } from './ui/index.js';
+import TextComposer from './ui/general/TextComposer.jsx';
 import './chat.css';
 
 function useCommand(api, token) {
@@ -68,9 +69,7 @@ function AgentReply({ output, request, custom, delegated, awaitingChoice, disabl
 }
 
 function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding }) {
-  const [text, setText] = useState('');
-  const [json, setJson] = useState(false);
-  const [error, setError] = useState('');
+  const [freeText, setFreeText] = useState(false);
   const [selectedTurn, setSelectedTurn] = useState(null);
   const choices = useMemo(() => clarificationChoices(trajectory?.document), [trajectory?.document]);
   // Agent-specific UI (web/src/chat/ui/<name>/) can render richer requests, such as forms.
@@ -86,7 +85,6 @@ function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding }
   const replies = useMemo(() => delegatedReplies(trajectory?.document), [trajectory?.document]);
   const bottom = useRef(null);
   const fileInput = useRef(null);
-  const composer = useRef(null);
   const folderInput = useRef(null);
   // The folder of /opt/agent/home the next picked files go to; null for a plain add.
   const addDirectory = useRef(null);
@@ -95,24 +93,6 @@ function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding }
   const canSend = state?.phase === 'ready' && !sending;
   const canAdd = ['ready', 'busy'].includes(state?.phase) && !adding;
   const timeline = chatTimeline(turns, state?.attachments);
-  // A pasted image is copied into the Agent container like an added file; the
-  // message then names its path. Pasted text keeps the browser's own handling.
-  const pasteImages = async event => {
-    const images = [...(event.clipboardData?.files || [])].filter(file => file.type.startsWith('image/'));
-    if (!images.length) return;
-    event.preventDefault();
-    if (json) { setError('Turn off JSON input to paste an image'); return; }
-    if (!canAdd) { setError('Images can be pasted while the Agent is running'); return; }
-    const area = composer.current?.resizableTextArea?.textArea;
-    const start = area?.selectionStart ?? text.length, end = area?.selectionEnd ?? text.length;
-    const now = new Date();
-    const added = await onAdd(images, false, images.map((file, index) => pastedImageName(file, now, index)));
-    if (!added) return;
-    setError('');
-    const placed = insertNote(text, start, end, added.map(item => imageNote(item.container_path)).join('\n'));
-    setText(placed.text);
-    requestAnimationFrame(() => { area?.focus(); area?.setSelectionRange(placed.caret, placed.caret); });
-  };
   const picked = folder => async event => {
     const files = [...event.target.files];
     event.target.value = '';
@@ -140,11 +120,10 @@ function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding }
     if (!response.ok) throw new Error(`Record unavailable (HTTP ${response.status})`);
     return response.json();
   };
-  const send = async () => {
-    const parsed = parseComposer(text, json);
-    if (parsed.error) { setError(parsed.error); return; }
-    setError('');
-    if (await onSend(parsed.value)) { setText(''); followReplies.current = true; }
+  const sendTurn = async value => {
+    const sent = await onSend(value);
+    if (sent) followReplies.current = true;
+    return sent;
   };
   return <section className="chat-pane">
     <header className="chat-pane-header"><MessageOutlined /><strong>Conversation</strong>
@@ -187,31 +166,33 @@ function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding }
       {state?.phase === 'stopped' && <div className="chat-agent-error">The chat stopped: {state.error}. End the chat to save its records.</div>}
       <div ref={bottom} />
     </div>
-    <div className="chat-composer">
-      <Input.TextArea ref={composer} value={text} onChange={event => setText(event.target.value)} onPaste={pasteImages} autoSize={{ minRows: 3, maxRows: 10 }}
-        variant="borderless" placeholder={json ? 'Enter one JSON value as the native Agent input' : 'Describe the task and include any context or file contents it needs; paste an image to upload it'}
-        onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (canSend) send(); } }} />
-      {error && <div className="chat-composer-error">{error}</div>}
-      {uploads.filter(upload => upload.description).map(upload => <div key={upload.id} className="chat-upload-note">
-        <b>{upload.label}</b>{upload.available ? '' : ' (closed: the first message was sent)'}: {upload.description}</div>)}
-      <div className="chat-composer-bar">
-        <Dropdown disabled={!canAdd} trigger={['click']} menu={{
-          items: [{ key: 'files', icon: <FileAddOutlined />, label: 'Add files' },
-            { key: 'folder', icon: <FolderAddOutlined />, label: 'Add a folder' },
-            ...(uploadItems.length ? [{ type: 'divider' }, ...uploadItems] : [])],
-          onClick: ({ key }) => pick(key),
-        }}>
-          <Tooltip title="Copy files or a folder into the Agent container under /opt/agent/home. Not a turn; it is not recorded in the trajectory.">
-            <Button className="chat-add" shape="circle" icon={<PlusOutlined />} loading={adding} aria-label="Add files or a folder" />
-          </Tooltip>
-        </Dropdown>
-        <input ref={fileInput} type="file" multiple hidden onChange={picked(false)} />
-        <input ref={folderInput} type="file" webkitdirectory="" hidden onChange={picked(true)} />
-        <Tooltip title="Enter sends, Shift+Enter adds a line. Each message is one turn in the same Agent session."><QuestionCircleOutlined /></Tooltip>
-        <Checkbox checked={json} onChange={event => setJson(event.target.checked)}>JSON input</Checkbox>
-        <Button className="chat-send" icon={<SendOutlined />} disabled={!canSend || !text.trim()} loading={sending} onClick={send}>Send</Button>
-      </div>
-    </div>
+    {(() => {
+      // An Agent's own composer (web/src/chat/ui/<name>/) replaces the text box inside the shared frame.
+      const Composer = !freeText && adapter?.Composer ? adapter.Composer : TextComposer;
+      const frame = {
+        notes: uploads.filter(upload => upload.description).map(upload => <div key={upload.id} className="chat-upload-note">
+          <b>{upload.label}</b>{upload.available ? '' : ' (closed: the first message was sent)'}: {upload.description}</div>),
+        tools: <>
+          <Dropdown disabled={!canAdd} trigger={['click']} menu={{
+            items: [{ key: 'files', icon: <FileAddOutlined />, label: 'Add files' },
+              { key: 'folder', icon: <FolderAddOutlined />, label: 'Add a folder' },
+              ...(uploadItems.length ? [{ type: 'divider' }, ...uploadItems] : [])],
+            onClick: ({ key }) => pick(key),
+          }}>
+            <Tooltip title="Copy files or a folder into the Agent container under /opt/agent/home. Not a turn; it is not recorded in the trajectory.">
+              <Button className="chat-add" shape="circle" icon={<PlusOutlined />} loading={adding} aria-label="Add files or a folder" />
+            </Tooltip>
+          </Dropdown>
+          <input ref={fileInput} type="file" multiple hidden onChange={picked(false)} />
+          <input ref={folderInput} type="file" webkitdirectory="" hidden onChange={picked(true)} />
+          {adapter?.Composer && <Tooltip title="Type the message yourself instead of using this Agent's form, for example to send input the form would refuse.">
+            <Checkbox checked={freeText} onChange={event => setFreeText(event.target.checked)}>Free text</Checkbox>
+          </Tooltip>}
+        </>,
+      };
+      return <Composer key={Composer === TextComposer ? 'text' : 'agent'} frame={frame} canSend={canSend} canAdd={canAdd}
+        sending={sending} onSend={sendTurn} onAdd={onAdd} />;
+    })()}
   </section>;
 }
 

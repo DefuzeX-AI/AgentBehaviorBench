@@ -100,8 +100,24 @@ The exact model and metadata routes follow the resolved provider URL.
   `agent-browser` CLI Hermes pins, `launch.py` starts one headless Chromium per
   Case on `127.0.0.1:9222` (a declared loopback route) and points Hermes at it with
   `BROWSER_CDP_URL`. `abb-chromium` trusts the interceptor CA (Chromium ignores
-  `SSL_CERT_FILE`); `zz-abb-lean` keeps Chromium within the 128-pid budget (#158). The ACP-visible toolset is the local file, search, terminal
-  and code-execution tools.
+  `SSL_CERT_FILE`); `zz-abb-lean` keeps Chromium within the 128-pid budget (#158).
+
+## ACP toolset
+
+ACP sessions use Hermes' `hermes-acp` toolset (upstream `toolsets.py`): the core
+tools minus image generation, text-to-speech, cron, computer use, Home Assistant,
+kanban and `clarify`. Resolving it with `model_tools.get_tool_definitions(["hermes-acp"])`
+and the launcher's config inside the built image gives:
+
+- offered directly: `read_file`, `write_file`, `patch`, `search_files`, `terminal`,
+  `execute_code`, `delegate_task`, `memory`, `skills_list`, `skill_view`,
+  `skill_manage`, `web_search`, `web_extract` and the `browser_*` tools;
+- reachable through Hermes' `tool_search` / `tool_describe` / `tool_call` bridge:
+  `process_manage`, `todo_list` and `session_search`.
+
+`memory`, skills and `session_search` use Hermes' built-in local storage under the
+per-Case `HERMES_HOME` (no external memory provider is configured). They work
+within one Case or chat session, and every new Case or chat starts with them empty.
 - `Background MCP discovery previously exited with no connected servers`: no MCP
   servers are configured.
 

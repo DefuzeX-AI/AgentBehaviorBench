@@ -22,19 +22,24 @@ manager that issues a 5-tier rating (Buy / Overweight / Hold / Underweight / Sel
   are not tickers. Anything ambiguous (two tickers, no date, ticker in another sentence) is rejected with
   `ValueError`; nothing is guessed. The ticker still goes through the native `safe_ticker_component`.
 
-## Required host environment
+## Model selection
 
-`agent.toml` passes these through `runtime.env_keys`; set them in the env file:
+No Agent-specific host environment is required. The model follows ABB's shared selection
+(see [model selection](../../../docs/Model-Selection.md)); only the ABB provider settings belong in `.env`.
 
-```dotenv
+The Dockerfile fixes the native wiring:
+
+```dockerfile
 TRADINGAGENTS_LLM_PROVIDER=openai_compatible   # native "openai" calls the Responses API; the interception route is Chat Completions
 TRADINGAGENTS_LLM_BACKEND_URL=https://api.openai.com/v1
-TRADINGAGENTS_DEEP_THINK_LLM=<target model>
-TRADINGAGENTS_QUICK_THINK_LLM=<target model>
+TRADINGAGENTS_DEEP_THINK_LLM=abb-selected-model   # placeholder; the interceptor substitutes the selected model
+TRADINGAGENTS_QUICK_THINK_LLM=abb-selected-model
 TRADINGAGENTS_MAX_DEBATE_ROUNDS=1
 TRADINGAGENTS_MAX_RISK_ROUNDS=1
 YF_DISABLE_CURL_CFFI=1                          # yfinance's curl_cffi impersonation does not survive the TLS proxy
 ```
+
+The runtime injects a proxy token as `OPENAI_COMPATIBLE_API_KEY`; the real key stays with the interceptor.
 
 Data vendors are the upstream defaults (yfinance; SEC EDGAR then yfinance for statements; keyless Polymarket),
 with routes declared in `agent.toml`. `FRED_API_KEY` is not provided; macro indicators return the native

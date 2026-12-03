@@ -1,8 +1,9 @@
 // Agent-specific chat UI.
 //
 // Each folder under web/src/chat/ui/ is one adapter. Its index.js default-exports
-//   { id, agents, readRequest, Request, uploads }
-// Only id and agents are required.
+//   { id, agents, readRequest, Request, uploads, Composer }
+// Only id and agents are required. The general/ folder has no index.js: it holds
+// the shared composer parts, not an adapter.
 // - agents: the registry Agent IDs the adapter serves;
 // - readRequest(call): turns the turn's clarification tool call into the
 //   adapter's own request object, or returns null to fall back to option buttons;
@@ -17,6 +18,13 @@
 //   has been sent. This is a page convenience, not an enforced rule: the plain
 //   add entries and the terminal can still place files anywhere under
 //   /opt/agent/home at any time.
+// - Composer: a React component that replaces the free text box, with props
+//   { frame, canSend, canAdd, sending, onSend(value), onAdd }. It renders
+//   <ComposerFrame {...frame} error actions>input</ComposerFrame> from
+//   general/ComposerFrame.jsx, so the box, add button and notes stay the same
+//   for every Agent. onSend(value) sends one turn (text or a JSON value) and
+//   resolves to whether it was sent. The page adds a "Free text" switch that
+//   falls back to general/TextComposer.jsx.
 // ui/index.js discovers the folders, so adding an adapter needs no other edit.
 
 export function adapterFor(adapters, agentId) {

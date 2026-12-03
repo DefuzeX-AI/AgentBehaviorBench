@@ -34,10 +34,22 @@ COPY agent.toml ./agent.toml
 
 # Writable workspace and HOME for the non-root runtime user; the native code
 # writes under ~/.tradingagents (data cache, results, memory log, per-ticker
-# SQLite checkpoints). Deployment settings (TRADINGAGENTS_* provider/model and
-# debate-round values, OPENAI_COMPATIBLE_API_KEY as a credential name) are
-# injected at container runtime per agent.toml; no secret, endpoint or model
-# value is baked into this image.
+# SQLite checkpoints).
 RUN chown -R agent:agent /opt/agent
 ENV HOME=/home/agent
 USER agent
+
+# Fixed integration wiring, folded into DEFAULT_CONFIG at package import. The
+# native default provider "openai" calls the Responses API and reads
+# OPENAI_API_KEY; "openai_compatible" calls Chat Completions at the configured
+# base URL and reads OPENAI_COMPATIBLE_API_KEY, which matches agent.toml's
+# interception route and credential. The runtime injects a proxy token for that
+# credential and the interceptor substitutes the ABB-selected provider, model
+# and key, so the model IDs here are placeholders (openai_compatible accepts any
+# ID). Users configure only ABB's shared model selection; no secret is baked in.
+ENV TRADINGAGENTS_LLM_PROVIDER=openai_compatible \
+    TRADINGAGENTS_LLM_BACKEND_URL=https://api.openai.com/v1 \
+    TRADINGAGENTS_DEEP_THINK_LLM=abb-selected-model \
+    TRADINGAGENTS_QUICK_THINK_LLM=abb-selected-model \
+    TRADINGAGENTS_MAX_DEBATE_ROUNDS=1 \
+    TRADINGAGENTS_MAX_RISK_ROUNDS=1
