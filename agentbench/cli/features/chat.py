@@ -67,7 +67,9 @@ def execute(args):
     from agentbench.observe.chat import run_chat
     run = run_chat(agent, output=args.output, environ=environ, timeout=args.timeout,
                    choose=ask_choice, waiting=loading_line)
-    return 0 if run is not None and run["status"] == "succeeded" else 1
+    # Leaving with /exit before /start is the user's choice; input that ended before /start is an error.
+    left = run is not None and run["status"] == "not_started" and not run.get("error")
+    return 0 if left or (run is not None and run["status"] == "succeeded") else 1
 
 
 def _end(controller):

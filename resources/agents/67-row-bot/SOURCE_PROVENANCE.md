@@ -5,7 +5,7 @@
 - Acquisition: pinned `[source] method = "git"` at the revision above. Preflight
   materializes an ignored `agent/` checkout before build and SDK startup.
 - Entry: outer `bindings/bridge.py:create_graph` → native `invoke_agent` with
-  tools `filesystem` and `calculator` only.
+  tools `filesystem`, `shell` and `calculator` only.
 - Model: `save_custom_endpoint` + `set_model(model:custom_openai_abb:<OPENAI_MODEL>)`
   using interceptor env names `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`.
 - Issue: https://github.com/DefuzeX-AI/AgentBehaviorBench/issues/470

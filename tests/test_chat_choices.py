@@ -162,6 +162,12 @@ def test_waiting_for_the_trace_is_bounded_and_skipped_without_one(tmp_path):
 
 
 class FakeChat:
+    # Nothing is staged before /start.
+    prestart_target, sample, needs_material, staged = "/opt/agent/home", None, False, ()
+
+    def missing_material(self):
+        return None
+
     def __init__(self, agent, **options):
         self.turns, self.directory, self.sent = [], Path("chat-run"), []
         self.offers = {1: Choice("Which format?", ("PDF", "Text"))}
@@ -185,7 +191,7 @@ class FakeChat:
 
 def test_chat_lets_the_user_pick_an_offered_option(tmp_path, monkeypatch):
     monkeypatch.setattr(host, "record_paths", lambda directory: [])
-    answers, written, sessions, labels = iter(["Make a report", "2", "next", "last"]), [], [], []
+    answers, written, sessions, labels = iter(["/start", "Make a report", "2", "next", "last"]), [], [], []
 
     @contextlib.contextmanager
     def waiting(label):
@@ -216,7 +222,7 @@ def test_chat_lets_the_user_pick_an_offered_option(tmp_path, monkeypatch):
 
 def test_without_a_chooser_no_options_are_looked_up(tmp_path, monkeypatch):
     monkeypatch.setattr(host, "record_paths", lambda directory: [])
-    answers = iter(["hi", "/exit"])
+    answers = iter(["/start", "hi", "/exit"])
     chats = []
 
     def factory(agent, **options):

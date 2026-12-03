@@ -97,4 +97,39 @@ def test_missing_config_keeps_native_defaults(bridge):
     nested = captured[0]['configurable']
     assert nested['thread_id'].startswith('abb-')
     assert nested['generation_id']
-    assert nested['runtime_surface'] == 'abb' and nested['approval_mode'] == 'approve'
+    # Upstream 'approve' is the interactive Ask level, which pauses headless Cases.
+    assert nested['runtime_surface'] == 'abb' and nested['approval_mode'] == 'full'
+
+
+def test_deployment_enables_native_shell_with_filesystem_and_calculator(monkeypatch, tmp_path):
+    """Issue: Row-Bot could not run command lines because the binding disabled `shell`."""
+    relative = Path('resources/agents/67-row-bot/bindings/bridge.py')
+    root = next(parent for parent in Path(__file__).parents if (parent / relative).is_file())
+    spec = importlib.util.spec_from_file_location('rowbot_tools_under_test', root / relative)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, '_WORKSPACE', tmp_path)
+
+    class Tool:
+        def __init__(self, name):
+            self.name, self.config = name, {}
+
+        def set_config(self, key, value):
+            self.config[key] = value
+
+    tools = {name: Tool(name) for name in ('filesystem', 'shell', 'calculator', 'browser', 'mcp')}
+    enabled = {}
+    registry = ModuleType('row_bot.tools.registry')
+    registry.get_tool = tools.get
+    registry.get_all_tools = lambda: list(tools.values())
+    registry.set_enabled = lambda name, value: enabled.__setitem__(name, value)
+    package = ModuleType('row_bot.tools')
+    package.registry = registry
+    monkeypatch.setitem(sys.modules, 'row_bot', ModuleType('row_bot'))
+    monkeypatch.setitem(sys.modules, 'row_bot.tools', package)
+    monkeypatch.setitem(sys.modules, 'row_bot.tools.registry', registry)
+
+    module._configure_tools()
+    assert enabled == {'filesystem': True, 'shell': True, 'calculator': True,
+                       'browser': False, 'mcp': False}
+    assert tools['filesystem'].config == {'workspace_root': str(tmp_path)}

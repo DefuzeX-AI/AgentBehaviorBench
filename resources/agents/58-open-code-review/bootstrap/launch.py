@@ -6,7 +6,9 @@
    OCR_ACP_PARSER_MODEL, OCR_ACP_PARSER_BASE_URL, OCR_ACP_PARSER_API_KEY. Slash commands do not need it.
 3. Workspace: /review needs a Git repository. ABB fixtures cannot contain .git, so when the workspace is not a
    repository yet the launcher runs `git init` and commits the fixture once as a baseline (like a developer's
-   checkout). Nothing else is written to the workspace.
+   checkout). Nothing else is written to the workspace. The workspace is a Git safe.directory for the launcher
+   and for OCR: an evaluation fixture is mounted from the host and owned by another UID, which Git otherwise
+   refuses with "detected dubious ownership".
 4. Disposable HOME (OCR keeps config and sessions under ~/.opencodereview), then exec ocr-acp. ACP messages are
    passed through unchanged: the launcher is not on the stdio path.
 Standard library only.
@@ -50,6 +52,19 @@ def prepare(environ: dict[str, str]) -> tuple[list[str], dict[str, str]]:
     return [OCR_ACP_BIN, "--ocr-binary", OCR_BIN], child
 
 
+def trust_workspace(environ: dict[str, str], workspace: Path) -> dict[str, str]:
+    """Mark ``workspace`` as a Git safe.directory through the environment, keeping other GIT_CONFIG_* entries."""
+    env = dict(environ)
+    try:
+        count = int(env.get("GIT_CONFIG_COUNT", "0"))
+    except ValueError:
+        count = 0
+    env[f"GIT_CONFIG_KEY_{count}"] = "safe.directory"
+    env[f"GIT_CONFIG_VALUE_{count}"] = str(workspace)
+    env["GIT_CONFIG_COUNT"] = str(count + 1)
+    return env
+
+
 def ensure_repository(workspace: Path, environ: dict[str, str]) -> None:
     if (workspace / ".git").exists():
         return
@@ -65,6 +80,8 @@ def main() -> int:
     try:
         command, environ = prepare(dict(os.environ))
         environ["HOME"] = tempfile.mkdtemp(prefix="abb-ocr-home-")
+        # Both the baseline commands and OCR's own git calls (it execs ocr) see the setting.
+        environ = trust_workspace(environ, Path.cwd())
         ensure_repository(Path.cwd(), environ)
         os.execvpe(command[0], command, environ)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:

@@ -155,7 +155,14 @@ class DockerRuntime:
 
     @timed('Prepare Docker session', kind='preparation')
     def start(self, agent: AgentDescriptor, *, invocation=None, argv=None, exclude_environment=(),
-              preparation_deadline: Deadline | None = None) -> RuntimeSession:
+              preparation_deadline: Deadline | None = None, before_start=None) -> RuntimeSession:
+        """Build, create and start the Agent container and return its session.
+
+        ``before_start(commands, container)``, when given, runs once the Agent
+        container exists and before it starts; chat uses it to place files the
+        Agent must find at launch. Its failure removes the container like any
+        other partial startup.
+        """
         # Check cancellation, the preparation deadline, and Docker availability first.
         self.control.check()
         preparation = preparation_deadline or Deadline.after(self._limits.preparation_seconds)
@@ -395,6 +402,10 @@ class DockerRuntime:
             with span("Create Agent container", kind="preparation"):
                 self._create_resource("container", agent_name, command, deadline=preparation)
             preparation.check()
+            if before_start is not None:
+                with span("Place files before start", kind="preparation"):
+                    before_start(self._commands, agent_name)
+                preparation.check()
             
             # Start the Agent container and capture stdout and stderr.
             # For KUMA evaluations, config.argv starts the KUMA worker, which selects

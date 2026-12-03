@@ -147,6 +147,12 @@ def test_add_commands_are_recognized(text, expected):
 
 
 class AddingChat:
+    # Nothing is staged before /start.
+    prestart_target, sample, needs_material, staged = "/opt/agent/home", None, False, ()
+
+    def missing_material(self):
+        return None
+
     def __init__(self, agent, **options):
         self.turns, self.sent, self.added, self.directory = [], [], [], Path("chat-run")
 
@@ -174,7 +180,7 @@ class AddingChat:
 def test_adding_in_the_terminal_is_not_a_turn_and_keeps_offered_options(monkeypatch):
     from agentbench.cli.terminal_ui.choice_prompt import ask_choice
     monkeypatch.setattr(host, "record_paths", lambda directory: [])
-    answers = iter(["start", "/add file /data", "/add file /missing", "/add file", "2", "/exit"])
+    answers = iter(["/start", "start", "/add file /data", "/add file /missing", "/add file", "2", "/exit"])
     written, chats, labels = [], [], []
 
     def factory(agent, **options):

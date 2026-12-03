@@ -1,7 +1,8 @@
-"""ABB LangGraph binding for siddsachar/row-bot (headless filesystem+calculator).
+"""ABB LangGraph binding for siddsachar/row-bot (headless filesystem+shell+calculator).
 
 Registers one OpenAI-compatible custom endpoint from ABB interception env vars,
-scopes the filesystem tool to the Case workspace, then invokes the native
+scopes the filesystem tool to the Case workspace (the native shell tool starts
+there too), then invokes the native
 ``invoke_agent`` path. Desktop UI, FastAPI, and optional client builds stay out.
 """
 from __future__ import annotations
@@ -17,7 +18,7 @@ from typing import Any
 _UNIT_ROOT = Path(__file__).resolve().parents[1]
 _SOURCE_ROOT = _UNIT_ROOT / "agent"
 _WORKSPACE = Path(os.environ.get("ABB_CASE_WORKSPACE", "/home/agent/workspace"))
-_TOOL_NAMES = ["filesystem", "calculator"]
+_TOOL_NAMES = ["filesystem", "shell", "calculator"]
 
 
 def _prepare_env() -> Path:
@@ -119,7 +120,9 @@ def _configure_tools() -> None:
     if fs is None:
         raise RuntimeError("filesystem tool failed to register")
     fs.set_config("workspace_root", str(_WORKSPACE))
-    # Keep only the two tools this deployment exposes.
+    # Keep only the tools this deployment exposes. The native shell tool keeps
+    # its own blocked patterns and approval gate; its cwd falls back to the
+    # filesystem workspace_root, i.e. the Case workspace.
     for tool in list(registry.get_all_tools()):
         name = str(getattr(tool, "name", "") or "")
         if not name:
@@ -185,11 +188,15 @@ class RowBotGraph:
         # defaults are merged; never mutate the caller or deepcopy callbacks.
         run_config = dict(config) if isinstance(config, Mapping) else {}
         nested = run_config.get("configurable")
+        # Upstream "approve" is its interactive Ask level: every gated action
+        # raises a LangGraph interrupt that no headless Case can answer.
+        # "full" (Hands-off) approves gated actions and still records them;
+        # upstream blocked patterns and person-only questions are unaffected.
         run_config["configurable"] = {
             "thread_id": f"abb-{uuid.uuid4().hex[:12]}",
             "generation_id": uuid.uuid4().hex,
             "runtime_surface": "abb",
-            "approval_mode": "approve",
+            "approval_mode": "full",
             **(dict(nested) if isinstance(nested, Mapping) else {}),
         }
         result = invoke_agent(prompt, self._enabled, run_config)

@@ -25,6 +25,9 @@ from .store import TraceStore, atomic_json, summarize
 
 EXIT_COMMANDS = frozenset({"/exit", "/quit"})
 ADD_USAGE = "Usage: /add file <absolute path>  (a file or a folder)"
+START_COMMAND = "/start"
+LIST_COMMAND = "/list"
+SAMPLE_COMMAND = "/add sample"
 # The worker closes the Agent session (ACP processes, OTel export) after the end marker.
 SHUTDOWN_SECONDS = 120
 # OTel batches are exported every few seconds, so a turn's last spans can reach
@@ -83,6 +86,64 @@ class ChatSession:
         self.directory = self.session = self.checkpoint = None
         self.turns = []
         self.run = None
+        self.staged = []  # StagedPath items copied in before the Agent starts
+        self._policy = None
+
+    # -- before the Agent starts ----------------------------------------------
+    @property
+    def policy(self):
+        """The Agent's declared evaluation workspace (path, initial state, sample)."""
+        if self._policy is None:
+            from agentbench.sdk.common.workspace import workspace_policy
+            manifest = tomllib.loads((Path(self.agent.path) / "agent.toml").read_text(encoding="utf-8"))
+            self._policy = workspace_policy(manifest)
+        return self._policy
+
+    @property
+    def prestart_target(self):
+        """Where staged files go: the declared workspace, else the added-files folder."""
+        from agentbench.runtime.docker.copy_in import ADD_DIRECTORY
+        return self.policy.path or ADD_DIRECTORY
+
+    @property
+    def sample(self):
+        """The Agent's declared sample project, or None."""
+        if self.policy.initial_state != "fixture":
+            return None
+        return (Path(self.agent.path) / self.policy.fixture).resolve()
+
+    @property
+    def needs_material(self):
+        """Whether the Agent must have workspace files before it starts."""
+        return self.policy.initial_state == "fixture"
+
+    def stage(self, source):
+        """Remember a host file or folder for the container; nothing is copied yet."""
+        from agentbench.runtime.docker.copy_in import staged
+        if self.session is not None:
+            raise RuntimeError("The Agent has started; use /add to copy files now")
+        item = staged(source)
+        self.staged.append(item)
+        return item
+
+    def stage_sample(self):
+        """Stage the declared sample project as the workspace contents."""
+        from agentbench.runtime.docker.copy_in import staged
+        if self.sample is None:
+            raise ValueError(f"{self.agent.agent_id} declares no sample project")
+        if any(item.label == "sample" for item in self.staged):
+            raise ValueError("The sample project is already staged")
+        item = staged(self.sample, spread=True, label="sample")
+        self.staged.append(item)
+        return item
+
+    def missing_material(self):
+        """Why the Agent cannot start yet, or None."""
+        if self.needs_material and not self.staged:
+            hint = " (/add sample uses its sample project)" if self.sample else ""
+            return (f"{self.agent.agent_id} needs workspace files before it starts: "
+                    f"/add file|folder <absolute path>{hint}")
+        return None
 
     def start(self):
         agent = self.agent
@@ -118,8 +179,21 @@ class ChatSession:
         runtime = self.runtime_factory(environ=self.environ, trace_sink=store, artifact_root=directory,
                                        timeout_sec=self.timeout, run_id=run_id)
         self.turn_timeout = runtime.invocation_timeout(agent)
+        options = {}
+        if self.staged:
+            from agentbench.runtime.docker.copy_in import place_before_start
+
+            def place(commands, container):
+                added = place_before_start(commands, container, self.staged, self.prestart_target)
+                at = datetime.now(timezone.utc).isoformat()
+                # Like attachments, but present when the Agent started.
+                self.run["prepared"] = [
+                    {**entry.as_dict(), **({"label": item.label} if item.label else {}), "added_at": at}
+                    for entry, item in zip(added, self.staged)]
+                atomic_json(directory / "run.json", self.run)
+            options["before_start"] = place
         self.session = runtime.start(agent, invocation=(self.inputs, directory),
-                                     argv=[*argv, "--session-id", run_id])
+                                     argv=[*argv, "--session-id", run_id], **options)
         self.checkpoint = self.session.trace_checkpoint()
         return directory
 
@@ -291,9 +365,80 @@ def _offered(chat, number, write, waiting):
         return None
 
 
+def _describe(item):
+    if item.label == "sample":
+        return f"sample project {item.source}"
+    return f"{'folder' if item.source.is_dir() else 'file'} {item.source}"
+
+
+def prepare(chat, agent_id, *, read=input, write=print):
+    """Stage files until the user decides; nothing runs yet.
+
+    Returns "start" for /start, "exit" for /exit and "ended" when the input
+    ends first (piped text without /start), which the caller reports as an error.
+    """
+    target = chat.prestart_target
+    write(f"{agent_id} is ready. Commands: /add file|folder <absolute path>, "
+          + (f"{SAMPLE_COMMAND}, " if chat.sample else "") + f"{LIST_COMMAND}, {START_COMMAND}, /exit.")
+    write(f"Files added now are in {target} when the Agent starts.")
+    if chat.sample:
+        write(f"{SAMPLE_COMMAND} places its sample project ({chat.sample.name}/) there.")
+    if chat.needs_material:
+        write(f"{agent_id} needs workspace files before {START_COMMAND}.")
+    while True:
+        try:
+            text = read("ready> ").strip()
+        except EOFError:
+            write("")
+            return "ended"
+        if not text:
+            continue
+        if text in EXIT_COMMANDS:
+            return "exit"
+        if text == START_COMMAND:
+            reason = chat.missing_material()
+            if reason:
+                write(reason)
+                continue
+            return "start"
+        if text == LIST_COMMAND:
+            if not chat.staged:
+                write("Nothing is staged.")
+            for item in chat.staged:
+                files, size = _measure(item.source)
+                write(f"  {target}{'' if item.spread else '/' + item.source.name}  <- {_describe(item)} "
+                      f"({files} files, {size} bytes)")
+            continue
+        try:
+            if " ".join(text.split()) == SAMPLE_COMMAND:
+                item = chat.stage_sample()
+            else:
+                path = parse_add(text)
+                if path is None:
+                    write(f"Not started yet. Use /add, {LIST_COMMAND}, {START_COMMAND} or /exit.")
+                    continue
+                if not path:
+                    write(ADD_USAGE + (f"  or {SAMPLE_COMMAND}" if chat.sample else ""))
+                    continue
+                item = chat.stage(path)
+        except Exception as exc:  # noqa: BLE001 - the user can stage something else
+            write(f"Not staged: {exc}")
+            continue
+        write(f"Staged: {_describe(item)} -> {target}" + ("" if item.spread else f"/{item.source.name}")
+              + f" ({_measure(item.source)[0]} files)")
+
+
+def _measure(source):
+    from agentbench.runtime.docker.copy_in import measure
+    return measure(source)
+
+
 def run_chat(agent, *, output, environ, timeout=None, read=input, write=print, session_factory=ChatSession,
              choose=None, waiting=None):
-    """Converse until /exit, end of input or Ctrl+C; return the saved run status.
+    """Stage files until /start, then converse until /exit, end of input or Ctrl+C.
+
+    Returns the saved run, or ``{"status": "not_started"}`` when the user left
+    before /start; that record carries ``error`` when the input ended instead.
 
     With ``choose``, options the Agent offers at the end of a turn are passed
     to ``choose(choice, read=..., write=...)``, which returns the next input.
@@ -302,6 +447,19 @@ def run_chat(agent, *, output, environ, timeout=None, read=input, write=print, s
     """
     waiting = waiting or (lambda label: contextlib.nullcontext())
     chat = session_factory(agent, output=output, environ=environ, timeout=timeout)
+    try:
+        decision = prepare(chat, agent.agent_id, read=read, write=write)
+        if decision == "ended":
+            # Piped or redirected turns without /start are refused, not silently skipped.
+            error = f"The input ended before {START_COMMAND}; the Agent was not started and nothing was run"
+            write(f"Chat failed: {error}. Send {START_COMMAND} before the first turn.")
+            return {"status": "not_started", "error": error}
+        if decision != "start":
+            write("Left before starting; nothing was run.")
+            return {"status": "not_started"}
+    except KeyboardInterrupt:
+        write("\nLeft before starting; nothing was run.")
+        return {"status": "not_started"}
     write(f"Starting {agent.agent_id}; the first image build can take several minutes.")
     status, error = "succeeded", None
     choice = None

@@ -147,7 +147,7 @@ def patched(monkeypatch):
 
 def chat(tmp_path, lines, started, fail_on=None):
     agent = SimpleNamespace(agent_id="demo", path=unit(tmp_path))
-    answers, written = iter(lines), []
+    answers, written = iter(["/start", *lines]), []
 
     def read(prompt):
         try:

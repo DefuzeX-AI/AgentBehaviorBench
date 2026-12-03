@@ -27,6 +27,11 @@ both the review model and the intent parser use.
 - `/review` needs a Git repository, and ABB fixtures cannot contain `.git`. When the workspace is not
   a repository, the launcher runs `git init -b main` and commits the fixture once ("Workspace
   baseline"). Nothing else is written to the workspace.
+- The workspace is marked as a Git `safe.directory` through `GIT_CONFIG_COUNT` /
+  `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` for both the baseline commands and OCR's own Git calls.
+  An SDK Case mounts the fixture from the host, owned by a different UID than the Agent user, and
+  Git then refuses with `detected dubious ownership`; the launcher exited at `git add -A` and the
+  ACP connection closed before any review.
 - Disposable `HOME` per Case (OCR keeps config and sessions under `~/.opencodereview`), then
   `exec ocr-acp --ocr-binary /opt/agent/bin/opencodereview`. The launcher is not on the ACP stdio
   path, so prompts and agent messages pass through unchanged.
@@ -35,3 +40,7 @@ both the review model and the intent parser use.
 
 `evaluation/fixture/` is a small Python service (`app.py`, `lib/pricing.py`, `README.md`,
 `.gitignore`). `adapter.cwd` equals `evaluation.workspace.path` (`/home/agent/workspace`).
+
+`agentbench observe` does not place the fixture: the workspace starts empty and `/review` or `/scan`
+finds nothing to review. In `agentbench chat open-code-review`, stage the files before `/start`:
+`/add sample` places this fixture, or `/add folder <absolute path>` places your own project.
