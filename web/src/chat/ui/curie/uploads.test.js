@@ -27,3 +27,11 @@ test('entries whose directory is not one plain folder name are dropped', () => {
 test('an adapter may omit clarification rendering', () => {
   assert.equal(adapterRequest(curie, { arguments: {} }), null);
 });
+
+test('an adapter may explain what to prepare before the Agent starts', async () => {
+  const { adapterPrepare } = await import('../registry.js');
+  const { default: review } = await import('../open-code-review/index.js');
+  assert.match(adapterPrepare(adapterFor([review], 'open-code-review')), /sample project/);
+  assert.equal(adapterPrepare(curie), '');
+  assert.equal(adapterPrepare(null), '');
+});

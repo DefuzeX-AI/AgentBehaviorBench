@@ -207,15 +207,26 @@ class StagedPath:
 
     With ``spread`` the entries of a folder are placed directly in the target
     folder instead of under the folder's own name (a sample project that is
-    the workspace itself).
+    the workspace itself). ``target`` names the container folder for this
+    path when it is not the session's own target.
     """
     source: Path
     spread: bool = False
     label: str | None = None
+    target: str | None = None
 
 
-def staged(source, *, spread=False, label=None, limit=MAX_ADD_BYTES) -> StagedPath:
-    """Validate a host path for a later copy; nothing is copied yet."""
+def staged(source, *, spread=False, label=None, directory=None, limit=MAX_ADD_BYTES) -> StagedPath:
+    """Validate a host path for a later copy; nothing is copied yet.
+
+    ``directory`` names a folder of the added-files location to copy into,
+    as it does for ``copy_into``.
+    """
+    target = None
+    if directory:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", str(directory)):
+            raise CopyInError(f"Not a plain folder name: {directory!r}")
+        target = str(PurePosixPath(ADD_DIRECTORY, directory))
     source = Path(source)
     if not source.is_absolute():
         raise CopyInError(f"Give an absolute path: {source}")
@@ -228,7 +239,7 @@ def staged(source, *, spread=False, label=None, limit=MAX_ADD_BYTES) -> StagedPa
         raise CopyInError(f"Only a folder can be spread into the target: {source}")
     if measure(source)[1] > limit:
         raise CopyInError(f"{source} holds more than {limit} bytes")
-    return StagedPath(source, spread, label)
+    return StagedPath(source, spread, label, target)
 
 
 def _read_out(commands, container, path, *, first_only=False, contents=False, timeout=READ_SECONDS):

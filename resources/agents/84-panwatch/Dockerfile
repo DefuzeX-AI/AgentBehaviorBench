@@ -14,6 +14,8 @@ FROM dependencies
 WORKDIR /opt/agent
 COPY .abb-runtime/ /opt/abb-runtime/
 COPY bootstrap/ ./bootstrap/
+# Upstream's server module holds the built-in data source seeds the launcher applies at startup.
+COPY agent/server.py ./agent/server.py
 COPY agent.toml ./agent.toml
 RUN mkdir -p /home/agent /workspace && chown agent:agent /home/agent /workspace
 USER agent

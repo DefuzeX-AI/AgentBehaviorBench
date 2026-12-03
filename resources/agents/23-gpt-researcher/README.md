@@ -21,8 +21,14 @@ are not deployed.
   `agent.py` template omits the key, so without it the final `publisher` node raises `AttributeError`.
 - **Writable output**: `ChiefEditorAgent` creates `./outputs/run_*` at import; the image pre-creates
   `/opt/agent/outputs` for the runtime user.
-- **Network**: the model route (`api.openai.com /v1/chat/completions`) and Tavily (`api.tavily.com /search`,
-  `TAVILY_API_KEY`) are declared. The researcher also fetches the result pages, which cannot be listed in advance.
+- **Search backend**: upstream defaults to Tavily. `TAVILY_API_KEY` is optional: with it the run uses Tavily, without it
+  the binding sets upstream's keyless `RETRIEVER=duckduckgo` (the `ddgs` package is already in upstream's
+  requirements). An explicit `RETRIEVER` in `.env` is passed through and wins.
+- **Output budget**: upstream caps most model calls at `max_tokens=4000`, sized for gpt-4o. A reasoning model spends
+  that on reasoning: the writer call returned `finish_reason: length` with no content ten times and the run failed with
+  `'NoneType' object is not a mapping`. The binding sets upstream's override `LLM_KWARGS={"max_tokens": 16000}` unless
+  `.env` sets `LLM_KWARGS`.
+- **Network**: the model route (`api.openai.com /v1/chat/completions`) and Tavily (`api.tavily.com /search`) are declared. The researcher also fetches the result pages, which cannot be listed in advance.
   Run with `ABB_EGRESS=open` (docs/Guide.md) so those fetches are forwarded and recorded in `egress.jsonl`; with the
   default allowlist they are refused, every section's `research_data` is empty, and the report has no sources.
 - **Steps**: registered with `step = 1`. Each Input runs the whole multi-agent workflow (5–15 min), so a multi-step

@@ -8,5 +8,6 @@ FROM dependencies
 COPY .abb-runtime/ /opt/abb-runtime/
 COPY bootstrap/ ./bootstrap/
 COPY agent.toml ./agent.toml
-RUN mkdir -p /home/agent && chown -R agent:agent /home/agent
+# The workspace the native server serves (agent.toml [evaluation.workspace]).
+RUN mkdir -p /home/agent /workspace/project && chown -R agent:agent /home/agent /workspace/project
 USER agent

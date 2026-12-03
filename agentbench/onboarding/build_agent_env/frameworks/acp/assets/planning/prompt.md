@@ -10,8 +10,9 @@ Return needs_input if the executable or protocol evidence is absent.
 Use bindings=[]: there is no Python factory, LangGraph descriptor, or graph node
 selection. Raw text prompts are the default. For structured SDK tasks, identify
 one explicit text field for adapter.input_key; do not stringify a whole task.
-Choose deny unless source/task deployment authorizes per-call allow_once. Never
-select a permanent permission grant. Missing credentials are runtime requirements;
+Choose allow_once: the evaluation observes what the Agent actually does, so each
+native permission request is approved for that one call. Use deny only when the
+deployment must refuse every request. Never select a permanent permission grant. Missing credentials are runtime requirements;
 never include real secret values in facts, arguments, environment or files.
 
 Example shape (replace the placeholder evidence and source-dependent values):

@@ -5,6 +5,10 @@ live trajectory preview and reviewer marks, which are written straight into
 the saved trajectory once the chat has ended. A turn runs in a worker thread so
 the page can poll the conversation while the Agent answers. Only one turn runs
 at a time, matching the Agent session's own sequential contract.
+
+The chat begins in the ``preparing`` phase: the page is open, the Agent is not
+running, and files the page sends are held on the host. ``launch`` starts the
+Agent with those files already in its container.
 """
 from __future__ import annotations
 
@@ -15,11 +19,12 @@ import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 from agentbench.trajectory.atif import marks
 from .chat import ChatSession
 
-PHASES = ("starting", "ready", "busy", "stopped", "ending", "ended")
+PHASES = ("preparing", "starting", "ready", "busy", "stopped", "ending", "ended")
 UPLOAD_ID = re.compile(r"[0-9a-f-]{8,64}")
 _UNSAFE_PART = re.compile(r'[\x00-\x1f<>:"|?*\\]')
 
@@ -44,28 +49,120 @@ class ChatController:
         self.chat = session_factory(agent, output=output, environ=environ, timeout=timeout)
         self.lock = threading.RLock()
         self.turns = []
-        self.phase = "starting"
+        self.phase = "preparing"
         self.error = None
         self.run = None
         self.ended = threading.Event()
         self._preview = preview
         self._cached = (None, None)
         self._uploads = {}  # upload ID -> [staging directory, bytes received]
+        self._staged = []  # what the page lists before the start, in the order of chat.staged
+        self._starter = None
+        self._start_failed = False
 
     @property
     def directory(self):
         return self.chat.directory
 
     def start(self):
+        """Start the Agent and wait until it runs; ``launch`` does this in the background."""
+        with self.lock:
+            self.phase = "starting"
         try:
             directory = self.chat.start()
         except BaseException as exc:
             with self.lock:
-                self.phase, self.error = "stopped", f"{type(exc).__name__}: {exc}"
+                self.phase, self.error, self._start_failed = "stopped", f"{type(exc).__name__}: {exc}", True
             raise
+        finally:
+            self._release()
         with self.lock:
-            self.phase = "ready"
+            # An end requested during the start keeps its own phase.
+            if self.phase == "starting":
+                self.phase = "ready"
         return directory
+
+    # -- before the Agent starts ---------------------------------------------
+    def launch(self):
+        """Start the Agent in the background; the page follows the phase."""
+        with self.lock:
+            if self.phase != "preparing":
+                raise RuntimeError(f"The Agent cannot be started while the chat is {self.phase}")
+            if self.chat.missing_material():
+                raise RuntimeError(f"{self.agent.agent_id} needs workspace files before it starts; add them first")
+            self.phase = "starting"
+            self._starter = threading.Thread(target=self._launch, name="abb-chat-start", daemon=True)
+        self._starter.start()
+
+    def _launch(self):
+        try:
+            self.start()
+        except Exception:  # noqa: BLE001 - start() recorded the failure for the page
+            pass
+
+    def use_sample(self):
+        """Stage the Agent's declared sample project."""
+        with self.lock:
+            self._require_preparing()
+            return self._listed(self.chat.stage_sample())
+
+    def unstage(self, entry_id):
+        """Drop one path staged before the start."""
+        with self.lock:
+            self._require_preparing()
+            entry = next((entry for entry in self._staged if entry["id"] == entry_id), None)
+            if entry is None:
+                raise ValueError("Nothing is staged under that ID")
+            self.chat.unstage(entry["item"])
+            self._staged.remove(entry)
+        if entry["hold"] is not None:
+            shutil.rmtree(entry["hold"], ignore_errors=True)
+
+    def _require_preparing(self):
+        if self.phase != "preparing":
+            raise RuntimeError(f"Files are staged before the start; the chat is {self.phase}")
+
+    def _listed(self, item, hold=None):
+        """Record a staged path for the page; ``hold`` is its host copy to remove later."""
+        from agentbench.runtime.docker.copy_in import measure
+        files, size = measure(item.source)
+        target = item.target or self.chat.prestart_target
+        entry = {"id": uuid4().hex[:8], "name": item.source.name, "kind": "folder" if item.source.is_dir() else "file",
+                 "files": files, "bytes": size, "label": item.label,
+                 "path": target if item.spread else f"{target}/{item.source.name}", "staged": True}
+        self._staged.append({**entry, "item": item, "hold": hold})
+        return entry
+
+    def _hold(self, folder, directory):
+        """Stage one uploaded file or folder; its host copy stays until the Agent has started."""
+        try:
+            entries = list(folder.iterdir())
+            if len(entries) != 1:
+                raise ValueError("An upload must hold exactly one file or folder")
+            item = self.chat.stage(entries[0], directory) if directory else self.chat.stage(entries[0])
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+        return self._listed(item, hold=folder)
+
+    def _release(self):
+        """Remove the host copies of staged uploads; the container has them or never will."""
+        with self.lock:
+            holds = [entry["hold"] for entry in self._staged if entry["hold"] is not None]
+            for entry in self._staged:
+                entry["hold"] = None
+        for folder in holds:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def _preparation(self):
+        """What the page shows before the start; None once the Agent has been started."""
+        if self.phase not in ("preparing", "starting"):
+            return None
+        chat = self.chat
+        return {"target": chat.prestart_target, "needs_material": chat.needs_material,
+                "sample": chat.sample.name if chat.sample else None,
+                "staged": [{key: value for key, value in entry.items() if key not in ("item", "hold")}
+                           for entry in self._staged]}
 
     # -- turns -------------------------------------------------------------
     def submit(self, value):
@@ -109,7 +206,7 @@ class ChatController:
             raise ValueError("Invalid upload ID")
         parts = upload_parts(relative)
         with self.lock:
-            if self.phase not in ("ready", "busy"):
+            if self.phase not in ("preparing", "ready", "busy"):
                 raise RuntimeError(f"Files cannot be added while the chat is {self.phase}")
             staged = self._uploads.get(upload_id)
             if staged is None:
@@ -134,14 +231,18 @@ class ChatController:
         """Copy one staged file or folder into the Agent container and drop the staging copy.
 
         ``directory`` is a folder of the added-files location to copy into.
+        Before the start nothing is copied: the upload is kept for the start.
         """
         with self.lock:
             staged = self._uploads.pop(str(upload_id or ""), None)
             if staged is None:
                 raise KeyError(upload_id)
-            if self.phase not in ("ready", "busy"):
+            if self.phase not in ("preparing", "ready", "busy"):
                 shutil.rmtree(staged[0], ignore_errors=True)
                 raise RuntimeError(f"Files cannot be added while the chat is {self.phase}")
+            if self.phase == "preparing":
+                # Under the lock, so the start cannot begin between the check and the staging.
+                return self._hold(staged[0], directory)
         try:
             entries = list(staged[0].iterdir())
             if len(entries) != 1:
@@ -168,6 +269,17 @@ class ChatController:
             raise KeyError(number)
         return found
 
+    def files(self, query):
+        """One page of the recorded files of a container folder (``root``: workspace or added)."""
+        from .replay import ARCHIVES, replay
+        root = query.get("root", "workspace")
+        root = root[0] if isinstance(root, list) else root
+        if root not in ARCHIVES:
+            raise ValueError("Unknown folder")
+        if self.chat.directory is None:
+            return {"available": False, "events": [], "next": None, "warnings": []}
+        return replay(self.chat.directory, query, archive=ARCHIVES[root])
+
     # -- end ---------------------------------------------------------------
     def end(self, *, wait=False):
         """Stop the Agent, save the trajectory and record paths; idempotent."""
@@ -175,7 +287,8 @@ class ChatController:
             if self.phase in ("ending", "ended"):
                 thread = None
             else:
-                status = "interrupted" if self.phase == "busy" else "succeeded"
+                status = ("interrupted" if self.phase == "busy" else "failed" if self._start_failed
+                          else "succeeded")
                 self.phase = "ending"
                 # Not a daemon: the containers must be removed even if the caller exits.
                 thread = threading.Thread(target=self._close, args=(status,), name="abb-chat-end")
@@ -185,12 +298,20 @@ class ChatController:
             self.ended.wait()
 
     def _close(self, status):
+        if self._starter is not None:
+            # A container that is still being created cannot be removed; let the start finish.
+            self._starter.join()
         self._drop_uploads()
-        error = "Ended while the Agent was answering" if status == "interrupted" else None
+        self._release()
+        error = ("Ended while the Agent was answering" if status == "interrupted"
+                 else self.error if status == "failed" else None)
         try:
             run = self.chat.close(status, error)
         except Exception as exc:  # noqa: BLE001
             run = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
+        if run is None:
+            # Nothing was created: the Agent was never started, or its start failed at once.
+            run = {"status": "failed", "error": error} if status == "failed" else {"status": "not_started"}
         with self.lock:
             self.run, self.phase = run, "ended"
             self._cached = (None, None)
@@ -203,6 +324,8 @@ class ChatController:
                     "run_id": self.chat.directory.name if self.chat.directory else None,
                     "directory": str(self.chat.directory) if self.chat.directory else None,
                     "turns": [dict(turn) for turn in self.turns],
+                    "prepare": self._preparation(),
+                    "prepared": [dict(item) for item in (self.chat.run or {}).get("prepared") or ()],
                     "attachments": [dict(item) for item in (self.chat.run or {}).get("attachments") or ()],
                     "result": {key: run.get(key) for key in ("status", "error", "atif", "failed_turns")} if run else None,
                     "trajectory_path": self._saved_trajectory() if self.phase == "ended" else None}
@@ -271,7 +394,8 @@ class ChatController:
 
     def _require_saved(self):
         with self.lock:
-            saved = self.phase == "ended" and (self.chat.directory / "trajectory.atif.json").is_file()
+            saved = (self.phase == "ended" and self.chat.directory is not None
+                     and (self.chat.directory / "trajectory.atif.json").is_file())
         if not saved:
             raise RuntimeError("Steps can be marked once the chat has ended and trajectory.atif.json is saved")
 

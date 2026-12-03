@@ -6,6 +6,9 @@ import stat
 from pathlib import Path, PurePosixPath
 
 PREVIEW_BYTES = 1024 * 1024
+# Archive directories of a run, by the folder they record: the Agent's working
+# directory, and for a chat the folder that files added after the start go to.
+ARCHIVES = {'workspace': 'replay', 'added': 'replay-added'}
 
 
 def _linked(info):
@@ -57,9 +60,9 @@ def preview_file(directory, relative):
 MAX_JSON_BYTES = 16 * 1024 * 1024
 
 
-def _json(directory, name):
+def _json(directory, name, archive='replay'):
     try:
-        path = result_path(directory, 'replay/' + name)
+        path = result_path(directory, f'{archive}/{name}')
     except FileNotFoundError:
         return None
     if path.stat().st_size > MAX_JSON_BYTES:
@@ -67,7 +70,11 @@ def _json(directory, name):
     return json.loads(path.read_text(encoding='utf-8'))
 
 
-def replay(directory, query):
+def replay(directory, query, archive='replay'):
+    """One page of a run's recorded file versions; ``archive`` is one of ARCHIVES' directories."""
+    if archive not in ARCHIVES.values():
+        raise ValueError('Unknown replay archive')
+
     def arg(key, default=''):
         value = query.get(key, default)
         return value[0] if isinstance(value, list) else value
@@ -75,12 +82,12 @@ def replay(directory, query):
     if digest:
         if not re.fullmatch(r'[0-9a-f]{64}', digest):
             raise ValueError('Invalid replay content ID')
-        return preview_file(directory, 'replay/blobs/' + digest)
+        return preview_file(directory, f'{archive}/blobs/{digest}')
     offset = int(arg('offset', '0'))
     if offset < 0:
         raise ValueError('Invalid replay cursor')
-    manifest = _json(directory, 'manifest.json')
-    error = _json(directory, 'capture-error.json')
+    manifest = _json(directory, 'manifest.json', archive)
+    error = _json(directory, 'capture-error.json', archive)
     if manifest is None:
         return {'available': False, 'events': [], 'next': None,
                 'warnings': [error['message']] if error else []}
@@ -96,7 +103,7 @@ def replay(directory, query):
             warnings.append('Recording did not finish; the last captured version may be incomplete.')
     events, next_offset = [], None
     try:
-        path = result_path(directory, 'replay/events.jsonl')
+        path = result_path(directory, f'{archive}/events.jsonl')
         with path.open(encoding='utf-8') as stream:
             index = 0
             while line := stream.readline(MAX_JSON_BYTES + 1):
@@ -121,7 +128,7 @@ def replay(directory, query):
     except FileNotFoundError:
         pass
     return {'available': True, 'manifest': manifest,
-            'baseline': _json(directory, 'baseline.json') if offset == 0 else None,
+            'baseline': _json(directory, 'baseline.json', archive) if offset == 0 else None,
             'events': events, 'next': next_offset, 'warnings': list(dict.fromkeys(warnings))}
 
 

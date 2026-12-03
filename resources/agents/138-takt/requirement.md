@@ -20,7 +20,8 @@ conversation-to-workflow decisions, queuing, provider calls and approval flow.
 
 No user project, Git remote, issue-tracker account or authenticated external
 service is supplied. Do not invent project files, workflow completion or remote
-actions. The client denies permission requests requiring approval. On Windows,
+actions. The client approves each permission request once, never as a standing
+grant. On Windows,
 source import requires Git long-path support for the upstream test fixtures;
 the recorded import used process-local core.longpaths=true. No upstream source
 or ABB core changes are required for that import setting.

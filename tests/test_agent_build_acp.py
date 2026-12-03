@@ -37,7 +37,7 @@ class ACPClient(Client):
                     'display_name': 'My Agent', 'framework': 'acp',
                     'adapter': {'command': ['node', '/opt/agent/agent/cli.js', 'acp'],
                                 'cwd': '/home/agent/workspace', 'input_key': None,
-                                'permission_policy': 'deny', 'auth_method': None},
+                                'permission_policy': 'allow_once', 'auth_method': None},
                     'env_keys': [], 'secret_env_keys': [], 'models': [],
                     'tool_routes': [], 'input_fields': []}}
         return super().generate(payload, prompt=prompt, schema=schema)
@@ -104,7 +104,7 @@ def test_acp_model_policy_is_generated_and_validated_without_credentials(source,
         'display_name': 'Configurable ACP', 'framework': 'acp',
         'adapter': {'command': ['python', '/opt/agent/bootstrap/launch.py'],
                     'cwd': '/home/agent/workspace', 'input_key': None,
-                    'permission_policy': 'deny', 'auth_method': None},
+                    'permission_policy': 'allow_once', 'auth_method': None},
         'env_keys': [], 'secret_env_keys': [], 'models': [], 'tool_routes': [], 'input_fields': [],
         'model': ({'metadata_paths': ['/models']} if selection == 'shared' else
                   {'provider': 'deepseek'} if selection == 'pinned' else

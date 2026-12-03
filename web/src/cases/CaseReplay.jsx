@@ -4,7 +4,9 @@ import useLiveJson from '../useLiveJson.js';
 import ReadableContent from './ReadableContent.jsx';
 import { UserOutlined, RobotOutlined, ToolOutlined, GlobalOutlined, ReloadOutlined, SettingOutlined, CaretRightOutlined, PauseOutlined, StepBackwardOutlined, StepForwardOutlined } from '@ant-design/icons';
 import ReplayMessage from './ReplayMessage.jsx';
+import ReplayFileContent from './ReplayFileContent.jsx';
 import ReplayFiles from './ReplayFiles.jsx';
+import { getJson as get, loadArchive } from './replayArchive.js';
 import ReplayJudgeCard from './ReplayJudgeCard.jsx';
 import { responseMessages } from '../interactions/protocols.js';
 import { advancePosition, filesAt, nextPosition, replayModel, stateAt } from './replayModel.js';
@@ -14,11 +16,7 @@ const stamp = ms => `${Math.floor(Math.max(0, ms) / 60000)}:${(Math.max(0, ms) /
 const lanes = [['input', 'output', 'chat'], ['tool', 'tool_call'], ['http'], ['file'], ['judge']];
 const labels = ['Conversation', 'Tools / MCP', 'Network', 'Files', 'Judge'];
 
-async function get(url, signal) {
-  const response = await fetch(url, { signal });
-  if (!response.ok) throw new Error('Unable to load replay records');
-  return response.json();
-}
+const blobUrl = (run, entry) => entry?.blob ? `/api/observe/runs/${run}/replay?blob=${entry.blob}` : null;
 
 function useReplay(run, reload) {
   const [state, setState] = useState({});
@@ -28,18 +26,10 @@ function useReplay(run, reload) {
     async function load() {
       const base = `/api/observe/runs/${run}`;
       const [archive, first] = await Promise.all([
-        get(`${base}/replay`, controller.signal), get(`${base}/interactions?page_size=100`, controller.signal),
+        loadArchive(`${base}/replay`, controller.signal), get(`${base}/interactions?page_size=100`, controller.signal),
       ]);
-      const warnings = [...(archive.warnings || []), ...(first.warnings || [])];
-      const rows = [...first.items], events = [...archive.events];
-      let cursor = archive.next;
-      while (cursor != null) {
-        const page = await get(`${base}/replay?offset=${cursor}&through=${archive.manifest.event_count}`, controller.signal);
-        events.push(...page.events.filter(event => event.sequence <= archive.manifest.event_count));
-        warnings.push(...page.warnings);
-        cursor = page.next;
-        if (page.events.some(event => event.sequence >= archive.manifest.event_count)) break;
-      }
+      const warnings = [...archive.warnings, ...(first.warnings || [])];
+      const rows = [...first.items];
       for (let page = 2; page <= Math.ceil(first.total / 100); page++) {
         const data = await get(`${base}/interactions?page_size=100&page=${page}`, controller.signal);
         if (data.revision !== first.revision) {
@@ -48,7 +38,7 @@ function useReplay(run, reload) {
         }
         rows.push(...data.items);
       }
-      if (!controller.signal.aborted) setState({ archive: { ...archive, events },
+      if (!controller.signal.aborted) setState({ archive,
         rows: [...new Map(rows.map(row => [row.id, row])).values()], warnings: [...new Set(warnings)] });
     }
     if (run) load().catch(error => { if (!controller.signal.aborted) setState({ error: error.message }); });
@@ -86,15 +76,6 @@ function EventContent({ run, event, time, details = false, onInspect }) {
     </div>)}</> : <p>Model response recorded. Select to inspect.</p>;
   }
   return <p>{finished ? 'Result recorded. Select to inspect.' : stateAt(event, time) === 'running' ? 'Call in progress…' : 'No completed response at this position.'}</p>;
-}
-
-function FileContent({ run, entry, label }) {
-  const { data, error } = useLiveJson(entry?.blob ? `/api/observe/runs/${run}/replay?blob=${entry.blob}` : null, null, false);
-  return <section><h4>{label}</h4>{error && <Alert type="warning" title={error} />}
-    {!entry ? <p>File does not exist at this version.</p> : entry.omitted ? <p>Content unavailable: {entry.omitted}</p>
-      : entry.type === 'directory' ? <p>Directory</p> : !data ? <p>Loading file version…</p>
-        : <>{entry.redacted && <Tag>Credentials redacted</Tag>}{data.truncated && <Tag>Preview truncated</Tag>}<pre>{data.text ?? 'Binary content'}</pre></>}
-  </section>;
 }
 
 export default function CaseReplay({ run }) {
@@ -207,8 +188,8 @@ export default function CaseReplay({ run }) {
     </div>
     <Drawer title={file || (selected?.kind === 'judge' ? 'Judge report' : 'Event evidence')} open={Boolean(file || selected)}
       onClose={() => { setFile(null); setSelection(null); }} size={560} rootClassName="replay-inspector">
-      {file ? <><FileContent key={fileEntry?.blob || 'absent'} run={run} entry={fileEntry} label="At playback position" />
-        {lastChange && <details><summary>Previous captured version</summary><FileContent key={lastChange.before?.blob || 'absent'} run={run} entry={lastChange.before} label="Before this change" /></details>}</>
+      {file ? <><ReplayFileContent key={fileEntry?.blob || 'absent'} url={blobUrl(run, fileEntry)} entry={fileEntry} label="At playback position" />
+        {lastChange && <details><summary>Previous captured version</summary><ReplayFileContent key={lastChange.before?.blob || 'absent'} url={blobUrl(run, lastChange.before)} entry={lastChange.before} label="Before this change" /></details>}</>
         : <EventContent key={selected?.id || 'none'} run={run} event={selected} time={time} details />}
     </Drawer>
   </section>;

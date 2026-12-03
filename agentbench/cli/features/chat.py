@@ -38,8 +38,23 @@ def agent_table(records):
     return "\n".join(lines)
 
 
+def use_utf8_for_redirected_io(streams=None):
+    """Read and write UTF-8 when stdin/stdout/stderr are redirected to a file or pipe.
+
+    On Windows a redirected stream uses the locale code page (GBK on Chinese
+    systems): one Agent reply character outside it ended the whole chat, and
+    UTF-8 input files were misread. A console keeps its own Unicode handling.
+    Characters UTF-8 cannot encode (lone surrogates) are written as escapes.
+    """
+    import sys
+    for stream in streams or (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure") and not stream.isatty():
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
 def execute(args):
     from agentbench.observe.catalog import enabled_agents, resolve_agent, select_agent
+    use_utf8_for_redirected_io()
     try:
         if args.list:
             records = enabled_agents(args.registry)
@@ -82,9 +97,11 @@ def _end(controller):
             print("Still removing the chat containers; please wait.", flush=True)
 
 
-def chat_in_page(agent, args, environ, *, open_page=None, started=None, guide=None):
-    """Start the Agent, then open the page; Ctrl+C here also ends the chat.
+def chat_in_page(agent, args, environ, *, open_page=None, started=None, guide=None, autostart=False):
+    """Open the page, where the user adds files and starts the Agent; Ctrl+C here also ends the chat.
 
+    With ``autostart`` the Agent is started first and the page opens once it
+    runs, for an environment that needs no preparation (an issue replay).
     ``started(controller)``, when given, runs once the page is open. An issue
     replay uses it to send its own turns and end the chat; ``guide`` replaces
     the line that tells the user how the chat is driven.
@@ -94,31 +111,61 @@ def chat_in_page(agent, args, environ, *, open_page=None, started=None, guide=No
     from agentbench.observe.chat import report
     from agentbench.observe.chat_view import ChatController
     controller = ChatController(agent, output=args.output, environ=environ, timeout=args.timeout)
-    print(f"Starting {agent.agent_id}; the first image build can take several minutes.", flush=True)
+    building = f"Starting {agent.agent_id}; the first image build can take several minutes."
+    guide = guide or "Chat in the page; End chat there or press Ctrl+C here."
     server = None
     try:
         try:
-            directory = controller.start()
+            if autostart:
+                print(building, flush=True)
+                controller.start()
+            else:
+                # Reads the Agent's declared workspace, so a broken declaration fails here, not in the page.
+                controller.state()
         except Exception as exc:
             print(f"Chat failed: {type(exc).__name__}: {exc}")
             _end(controller)
             return 1
         server, url = start_chat_viewer(controller, host=args.host, port=args.port)
-        guide = guide or "Chat in the page; End chat there or press Ctrl+C here."
-        print(f"Run: {directory.name}\nView: {url}\n{guide}", flush=True)
+        if autostart:
+            print(f"Run: {controller.directory.name}\nView: {url}\n{guide}", flush=True)
+        else:
+            print(f"{agent.agent_id} is ready; it has not been started.\nView: {url}\n"
+                  "Add files in the page if the Agent needs them, then press Start Agent there. "
+                  "Press Ctrl+C here to leave.", flush=True)
         if not getattr(args, "no_open", False):
             (open_page or webbrowser.open)(url)
         if started is not None:
             started(controller)
+        seen = "ready" if autostart else "preparing"
         while not controller.ended.wait(0.5):
-            pass
-        report(controller.run, controller.directory)
+            phase = controller.phase
+            if phase == seen or autostart:
+                continue
+            # The page drives the start; say here what it did.
+            if phase == "starting":
+                print(building, flush=True)
+            elif phase == "ready" and seen in ("preparing", "starting"):
+                print(f"Run: {controller.directory.name}\n{guide}", flush=True)
+            elif phase == "stopped" and seen in ("preparing", "starting"):
+                print(f"Chat failed: {controller.error}\nEnd the chat in the page or press Ctrl+C here.", flush=True)
+            seen = phase
+        if (controller.run or {}).get("status") == "not_started":
+            print("Left before starting; nothing was run.", flush=True)
+            # Let the open page read the final state before its server goes away.
+            time.sleep(2)
+            return 0
+        if controller.directory:
+            report(controller.run, controller.directory)
         print("The page stays open for reviewing and marking the trajectory; press Ctrl+C to stop it.", flush=True)
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
         if not controller.ended.is_set():
-            print("\nEnding the chat and saving records...", flush=True)
+            if controller.phase == "starting":
+                print("\nThe Agent is still starting; it is removed as soon as the start finishes.", flush=True)
+            else:
+                print("\nEnding the chat and saving records...", flush=True)
             _end(controller)
             if controller.run and controller.directory:
                 report(controller.run, controller.directory)
@@ -128,7 +175,7 @@ def chat_in_page(agent, args, environ, *, open_page=None, started=None, guide=No
             server.shutdown()
             server.server_close()
     run = controller.run or {}
-    return 0 if run.get("status") == "succeeded" else 1
+    return 0 if run.get("status") in ("succeeded", "not_started") else 1
 
 
 FEATURE = CommandFeature(name="chat", help="Chat with one enabled Agent and save its records",

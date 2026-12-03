@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addedMessage, chatTimeline, clarificationChoices, imageNote, insertNote, pastedImageName, delegatedReplies, flattenTrajectory, ownerUnknown, parseComposer, recordSources, stepKind, stepSummary, trajectoryStats } from './chatModel.js';
+import { addedMessage, chatTimeline, containerFiles, formatBytes, preparedMessage, clarificationChoices, imageNote, insertNote, pastedImageName, delegatedReplies, flattenTrajectory, ownerUnknown, parseComposer, recordSources, stepKind, stepSummary, trajectoryStats } from './chatModel.js';
 
 test('late subagent text follows the delegation back to its original mailbox turn', () => {
   const user = n => ({ source: 'user', extra: { abb: { evidence: [{ file: 'steps/000' + n + '/input.json' }] } } });
@@ -94,4 +94,34 @@ test('a pasted image gets a time-based name and a note on its own line', () => {
   assert.equal(insertNote('What is this?', 13, 13, note).text, `What is this?\n${note}`);
   assert.equal(insertNote('Look  please', 5, 5, note).text, `Look \n${note}\n please`);
   assert.equal(insertNote('replace me', 0, 10, note).text, note);
+});
+
+test('files placed before the start come first and say so', () => {
+  const turns = [{ turn: 1, sent_at: '2026-12-03T10:00:05Z' }];
+  const prepared = [{ kind: 'folder', label: 'sample', container_path: '/work', added_at: '2026-12-03T10:00:00Z' },
+    { kind: 'file', container_path: '/work/a.py', added_at: '2026-12-03T10:00:00Z' }];
+  assert.deepEqual(chatTimeline(turns, [], prepared).map(entry => entry.prepared?.container_path ?? entry.turn.turn), ['/work', '/work/a.py', 1]);
+  assert.equal(preparedMessage(prepared[0]), 'Sample project was in place when the Agent started: path: /work');
+  assert.equal(preparedMessage(prepared[1]), 'File was in place when the Agent started: path: /work/a.py');
+  assert.equal(addedMessage({ staged: true, kind: 'file', path: '/work/a.py' }), 'File will be at /work/a.py when the Agent starts');
+  assert.equal(formatBytes(5), '5 B');
+  assert.equal(formatBytes(1536), '1.5 KB');
+});
+
+test('recorded container folders become one tree with a node per folder', () => {
+  const workspace = { available: true, manifest: { workspace: '/home/agent/workspace' }, warnings: ['w'],
+    baseline: { time_ms: 1, entries: { 'app.py': { type: 'file', blob: 'a' }, lib: { type: 'directory' } } },
+    events: [{ sequence: 1, time_ms: 5, changes: [{ path: 'app.py', before: { type: 'file', blob: 'a' }, after: { type: 'file', blob: 'b' } }] }] };
+  const added = { available: true, manifest: { workspace: '/opt/agent/home' }, warnings: ['w'], baseline: { time_ms: 2, entries: {} },
+    events: [{ sequence: 1, time_ms: 9, changes: [{ path: 'notes.txt', before: null, after: { type: 'file', blob: 'c' } }] }] };
+  const model = containerFiles([{ root: 'workspace', archive: workspace }, { root: 'added', archive: added },
+    { root: 'other', archive: { available: false } }]);
+  assert.deepEqual(model.roots, ['workspace', 'added']);
+  assert.deepEqual(model.titles, { workspace: '/home/agent/workspace', added: '/opt/agent/home' });
+  assert.deepEqual(model.entries.map(([path, entry]) => `${path}:${entry.blob || entry.type}`),
+    ['workspace:directory', 'workspace/app.py:b', 'workspace/lib:directory', 'added:directory', 'added/notes.txt:c']);
+  assert.deepEqual(model.changes.map(change => change.path), ['workspace/app.py', 'added/notes.txt']);
+  assert.equal(model.latest.changes[0].path, 'added/notes.txt');
+  assert.deepEqual(model.warnings, ['w']);
+  assert.deepEqual(containerFiles([]).roots, []);
 });

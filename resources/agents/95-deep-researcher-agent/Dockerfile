@@ -10,7 +10,16 @@ COPY agent/ ./
 RUN --mount=type=cache,id=abb-deep-researcher-uv,target=/root/.cache/uv,sharing=locked \
     uv sync --project /opt/source/mcp --frozen --no-dev --no-default-groups --no-editable --python /usr/local/bin/python \
     && /opt/venv/bin/python -m ensurepip --upgrade \
-    && uv pip install --python /opt/venv/bin/python 'opentelemetry-sdk>=1.30,<2' 'jsonschema>=4.23,<5'
+    && uv pip install --python /opt/venv/bin/python 'jsonschema>=4.23,<5' 'nvidia-nat-opentelemetry==1.8.0' \
+       'opentelemetry-api==1.45.3' 'opentelemetry-sdk==1.45.3' 'opentelemetry-proto==1.45.3' \
+       'opentelemetry-exporter-otlp==1.45.3' 'opentelemetry-exporter-otlp-proto-grpc==1.45.3' \
+       'opentelemetry-exporter-otlp-proto-http==1.45.3' 'opentelemetry-exporter-otlp-proto-common==1.45.3'
+# deep_researcher_agent's otelcollector_redaction exporter module raises at import without NeMo's
+# OpenTelemetry plugin, and the workflow imports every registered plugin, so every query failed with
+# "OpenTelemetry telemetry plugin is required". The plugin is in mcp/uv.lock (same 1.8.0 version).
+# The whole OpenTelemetry set is installed at one version. ABB's langfuse-auto trace layer, added after
+# this file, pip-installs langfuse, which moved the common/HTTP packages forward next to the locked
+# 1.42.1 gRPC exporter; that exporter then failed to import (missing _exporter_metrics).
 
 FROM python:3.13-slim-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \

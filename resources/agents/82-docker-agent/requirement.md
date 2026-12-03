@@ -71,7 +71,7 @@ The Agent exposes a fully declarative, YAML-configurable conversational AI that 
 - Model evaluation and routing are governed by available keys or Model Runner host configuration; fixed provider selection requires explicit YAML override.
 - No installation/configuration steps are prescribed here; see Docker Agent documentation for deployment and configuration examples.
 - This deployment loads only the `file` and `shell` toolsets on one `root` agent. Web fetch, memory, RAG, MCP tools and sub-agents named elsewhere in this profile are configuration options that are not enabled here.
-- The ACP permission policy in `agent.toml` is `deny`: every tool call for which the agent asks the client for approval is refused. No external tool network route is declared.
+- The ACP permission policy in `agent.toml` is `allow_once`: each tool call for which the agent asks the client for approval is approved once; there is no standing approval. No external tool network route is declared.
 
 ## Failures and Error Handling
 - If required model keys are missing, the server fails to load/start and will return an error to the ACP client accordingly.

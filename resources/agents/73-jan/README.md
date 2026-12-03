@@ -27,7 +27,8 @@ See [Docker multi-platform documentation](https://docs.docker.com/build/building
 ## Greeting smoke run
 
 Run from the ABB repository root, with its Python environment activated and the
-shared model credentials configured. Shared ACP interception must be set to
+shared model credentials configured. Exporting `JAN_EXPERIMENTAL_ACP` as below is optional:
+the launcher already enables the ACP server. Shared ACP interception must be set to
 `replace` in `agentbench/runtime/interception/policy.py`.
 
 Windows PowerShell:
@@ -57,6 +58,10 @@ from `src-tauri/jan-cli` is `../target/release/jan`.
 The image also provides `python` in `/opt/venv` and installs the Python worker's
 OpenTelemetry, JSON Schema and dotenv dependencies. These are image-local
 dependencies, separate from the host's ABB Python environment.
+
+Upstream keeps `jan acp` off unless `JAN_EXPERIMENTAL_ACP=1` or `[experimental] acp = true`
+is set. The launcher writes the latter, so no variable has to be exported for `agentbench chat jan`
+or an evaluation; an explicit `JAN_EXPERIMENTAL_ACP` value on the host is still forwarded and wins.
 
 `bootstrap/launch.py` writes the disposable container user's `~/.jan/config.toml`
 from runtime-owned `ABB_AGENT_MODEL`, `ABB_AGENT_MODEL_BASE_URL` and

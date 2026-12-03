@@ -1,5 +1,6 @@
 """agentbench chat --view: page controller, chat API and trajectory marks."""
 import http.client
+import io
 import json
 import threading
 from pathlib import Path
@@ -272,3 +273,158 @@ def test_chat_view_flag_is_available():
     configure_parser(parser)
     args = parser.parse_args(["openclaw", "--view", "--port", "0"])
     assert args.view and args.port == 0
+
+
+# -- before the Agent starts ---------------------------------------------------
+
+class PreparingChat(FakeChat):
+    """A session double that stages paths like ChatSession, without Docker."""
+
+    prestart_target = "/work"
+    needs_material = True
+
+    def __init__(self, agent, **kwargs):
+        super().__init__(agent, **kwargs)
+        self.staged, self.started_with = [], None
+        self.sample = Path(agent.path) / "sample"
+
+    def stage(self, source, directory=None):
+        item = SimpleNamespace(source=Path(source), spread=False, label=None,
+                               target=f"/opt/agent/home/{directory}" if directory else None)
+        self.staged.append(item)
+        return item
+
+    def stage_sample(self):
+        item = SimpleNamespace(source=self.sample, spread=True, label="sample", target=None)
+        self.staged.append(item)
+        return item
+
+    def unstage(self, item):
+        self.staged.remove(item)
+
+    def missing_material(self):
+        return None if self.staged else "needs files"
+
+    def start(self):
+        # The host copies must still be there when the container is created.
+        self.started_with = [item.source.exists() for item in self.staged]
+        return super().start()
+
+    def close(self, status="succeeded", error=None):
+        return super().close(status, error) if self.run is not None else None
+
+
+def preparing(tmp_path):
+    (tmp_path / "sample").mkdir()
+    (tmp_path / "sample/app.py").write_text("print(1)", encoding="utf-8")
+    return ChatController(SimpleNamespace(agent_id="demo", path=tmp_path), output=tmp_path / "results", environ={},
+                          session_factory=PreparingChat, preview=lambda directory, run: (document(), {}))
+
+
+def test_the_page_opens_before_the_agent_and_start_needs_the_required_files(tmp_path):
+    chat = preparing(tmp_path)
+    state = chat.state()
+    assert state["phase"] == "preparing" and state["run_id"] is None
+    assert state["prepare"] == {"target": "/work", "needs_material": True, "sample": "sample", "staged": []}
+    with pytest.raises(RuntimeError, match="needs workspace files"):
+        chat.launch()
+    with pytest.raises(RuntimeError):
+        chat.submit("hello")
+    assert chat.phase == "preparing" and chat.chat.directory is None
+
+
+def test_files_sent_before_the_start_are_held_then_present_when_the_agent_starts(tmp_path):
+    chat = preparing(tmp_path)
+    chat.upload("abcdef12", "notes.txt", io.BytesIO(b"hello"), 5)
+    entry = chat.commit("abcdef12")
+    assert entry["staged"] and entry["path"] == "/work/notes.txt" and (entry["files"], entry["bytes"]) == (1, 5)
+    chat.upload("abcdef34", "data.csv", io.BytesIO(b"x"), 1)
+    assert chat.commit("abcdef34", "dataset")["path"] == "/opt/agent/home/dataset/data.csv"
+    sample = chat.use_sample()
+    assert sample["label"] == "sample" and sample["path"] == "/work"
+    removed = chat.chat.staged[1].source
+    chat.unstage(chat.state()["prepare"]["staged"][1]["id"])
+    assert not removed.exists()
+    assert [item["name"] for item in chat.state()["prepare"]["staged"]] == ["notes.txt", "sample"]
+    held = chat.chat.staged[0].source
+    chat.launch()
+    wait_for(lambda: chat.phase == "ready")
+    assert chat.chat.started_with == [True, True]
+    assert not held.exists() and chat.state()["prepare"] is None
+    with pytest.raises(RuntimeError):
+        chat.use_sample()
+
+
+def test_ending_before_the_start_runs_nothing(tmp_path):
+    chat = preparing(tmp_path)
+    chat.upload("abcdef12", "notes.txt", io.BytesIO(b"hello"), 5)
+    chat.commit("abcdef12")
+    held = chat.chat.staged[0].source
+    chat.end(wait=True)
+    state = chat.state()
+    assert state["phase"] == "ended" and state["result"]["status"] == "not_started"
+    assert state["directory"] is None and not held.exists()
+    assert chat.trajectory() == {"status": "pending", "steps": 0}
+
+
+def test_a_failed_start_stops_the_chat_and_ends_as_failed(tmp_path):
+    chat = preparing(tmp_path)
+    chat.use_sample()
+    chat.chat.start = lambda: (_ for _ in ()).throw(ValueError("no image"))
+    chat.launch()
+    wait_for(lambda: chat.phase == "stopped")
+    assert chat.error == "ValueError: no image"
+    chat.end(wait=True)
+    assert chat.run == {"status": "failed", "error": "ValueError: no image"}
+
+
+# -- files of the Agent container -----------------------------------------------
+
+def test_the_working_directory_and_the_added_files_folder_are_recorded_and_served(tmp_path, server):
+    from agentbench.observe.replay import ARCHIVES
+    from agentbench.runtime.agentcontainer.chat import recorded_folders
+    from agentbench.runtime.replay_lifecycle import FolderRecordings
+    assert recorded_folders({"evaluation": {"workspace": {"path": "/home/agent/workspace"}}}) == [
+        ("replay", "/home/agent/workspace"), ("replay-added", "/opt/agent/home")]
+    assert recorded_folders({"adapter": {"cwd": "/workspace"}})[0] == ("replay", "/workspace")
+    # Neither declared: the working directory is the Agent's own source tree, which is not recorded.
+    assert recorded_folders({}) == [("replay-added", "/opt/agent/home")]
+    assert recorded_folders({"adapter": {"cwd": "/opt/agent"}}) == [("replay", "/opt/agent")]
+
+    port, chat = server
+    run, workspace, added = chat.directory, tmp_path / "workspace", tmp_path / "added"
+    workspace.mkdir()
+    (workspace / "orders.py").write_text("total = 0", encoding="utf-8")
+    recordings = FolderRecordings([(ARCHIVES["workspace"], workspace), (ARCHIVES["added"], added)], run,
+                                  secrets=("s3cret-value",))
+    recordings.start_pending()
+    assert recordings.directories() == [run / "replay"]
+    # The added-files folder appears with the first added file and is recorded from then on.
+    added.mkdir()
+    (added / "notes.txt").write_text("key s3cret-value", encoding="utf-8")
+    recordings.checkpoint("input_start", "0001")
+    (workspace / "orders.py").write_text("total = 1", encoding="utf-8")
+    recordings.checkpoint("input_end", "0001")
+    recordings.finish()
+
+    # The recordings are not event logs: closing a chat counts its events without reading them.
+    from agentbench.observe.store import summarize
+    assert summarize(run) == {}
+    files = chat.files({})
+    assert files["manifest"]["workspace"] == str(workspace.resolve()) and "orders.py" in files["baseline"]["entries"]
+    changed = [change for event in files["events"] for change in event["changes"]]
+    assert [change["path"] for change in changed] == ["orders.py"]
+    assert chat.files({"blob": [changed[0]["after"]["blob"]]})["text"] == "total = 1"
+    extra = chat.files({"root": ["added"]})
+    note = extra["baseline"]["entries"]["notes.txt"]
+    assert note["redacted"] and chat.files({"root": ["added"], "blob": [note["blob"]]})["text"] == "key [REDACTED]"
+    with pytest.raises(ValueError):
+        chat.files({"root": ["../steps"]})
+    status, body = request(port, "GET", "/api/chat/files?root=added")
+    assert status == 200 and json.loads(body)["manifest"]["workspace"] == str(added.resolve())
+    assert request(port, "GET", "/api/chat/files?root=nowhere")[0] == 404
+
+
+def test_files_are_unavailable_before_the_agent_starts(tmp_path):
+    chat = preparing(tmp_path)
+    assert chat.files({}) == {"available": False, "events": [], "next": None, "warnings": []}

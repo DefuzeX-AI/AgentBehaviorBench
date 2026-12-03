@@ -10,8 +10,12 @@ def run_git(directory, args, check):
     env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_LFS_SKIP_SMUDGE='1')
     with tempfile.TemporaryFile() as output:
         process = subprocess.Popen(
+            # With the Windows defaults `git archive --format=zip` wrote CRLF line endings and
+            # Linux image builds failed on the restored scripts ("set: pipefail: invalid option
+            # name"): core.autocrlf=true converts every file, and for files a repository marks
+            # as text (`* text=auto`) core.eol=native converts them even when autocrlf is off.
             ['git', '-c', 'protocol.file.allow=never', '-c', 'protocol.ext.allow=never',
-             '-C', str(directory), *args], env=env, stdin=subprocess.DEVNULL,
+             '-c', 'core.autocrlf=false', '-c', 'core.eol=lf', '-C', str(directory), *args], env=env, stdin=subprocess.DEVNULL,
             stdout=output, stderr=subprocess.DEVNULL, start_new_session=os.name != 'nt')
         try:
             while process.poll() is None:

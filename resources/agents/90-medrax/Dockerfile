@@ -1,4 +1,6 @@
-FROM python:3.10-slim AS dependencies
+# ABB's in-container worker requires Python >= 3.11 (it imports tomllib); upstream supports >= 3.10.
+# On 3.10 the worker exited before the first turn with "No module named 'tomllib'".
+FROM python:3.11-slim AS dependencies
 
 # The pinned transformers dependency is installed from Git. OpenCV needs these
 # shared libraries even when the requested input contains no image.

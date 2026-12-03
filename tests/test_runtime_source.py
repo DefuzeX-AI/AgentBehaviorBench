@@ -410,3 +410,47 @@ def test_every_method_rejects_empty_install(unit, tmp_path, method):
     (root/'install').mkdir()
     with pytest.raises(ValueError, match='empty'):
         prepare(root, tmp_path)
+
+
+def test_restored_source_keeps_lf_line_endings_with_windows_autocrlf(unit, tmp_path, monkeypatch):
+    # Git for Windows defaults to core.autocrlf=true; `git archive --format=zip` then wrote CRLF,
+    # and a restored shell script failed in the Linux image build ("set: pipefail: invalid option").
+    monkeypatch.setenv('GIT_CONFIG_COUNT', '1')
+    monkeypatch.setenv('GIT_CONFIG_KEY_0', 'core.autocrlf')
+    monkeypatch.setenv('GIT_CONFIG_VALUE_0', 'true')
+    root, _, _ = unit
+    prepare(root, tmp_path)
+    assert (root / 'agent/app.py').read_bytes() == b'version = 1\n'
+
+
+def test_text_attributes_do_not_turn_restored_files_into_crlf(tmp_path, monkeypatch):
+    # A repository with `* text=auto` is converted by core.eol (native = CRLF on Windows)
+    # even when core.autocrlf is false.
+    monkeypatch.setenv('GIT_CONFIG_COUNT', '2')
+    monkeypatch.setenv('GIT_CONFIG_KEY_0', 'core.autocrlf')
+    monkeypatch.setenv('GIT_CONFIG_VALUE_0', 'false')
+    monkeypatch.setenv('GIT_CONFIG_KEY_1', 'core.eol')
+    monkeypatch.setenv('GIT_CONFIG_VALUE_1', 'crlf')
+    upstream = tmp_path / 'upstream'; upstream.mkdir()
+    git(upstream, 'init', '-q')
+    git(upstream, 'config', 'user.email', 'test@example.com')
+    git(upstream, 'config', 'user.name', 'Test')
+    (upstream / '.gitattributes').write_bytes(b'* text=auto\n')
+    (upstream / 'build.sh').write_bytes(b'set -euo pipefail\necho ok\n')
+    git(upstream, 'add', '.')
+    git(upstream, 'commit', '-qm', 'first')
+    revision = git(upstream, 'rev-parse', 'HEAD')
+    archive = tmp_path / 'source.zip'
+    original = acquisition.run_git
+
+    def local_fetch(directory, args, check):
+        if args[0] == 'fetch':
+            args = ['-c', 'protocol.file.allow=always', *args[:-2], str(upstream), args[-1]]
+        return original(directory, args, check)
+
+    monkeypatch.setattr(acquisition, 'run_git', local_fetch)
+    acquisition.export_source(SimpleNamespace(repository='https://example.com/a.git', revision=revision,
+                                              omit_submodules=False),
+                              archive, lambda: None)
+    with zipfile.ZipFile(archive) as content:
+        assert content.read('build.sh') == b'set -euo pipefail\necho ok\n'

@@ -43,4 +43,5 @@ both the review model and the intent parser use.
 
 `agentbench observe` does not place the fixture: the workspace starts empty and `/review` or `/scan`
 finds nothing to review. In `agentbench chat open-code-review`, stage the files before `/start`:
-`/add sample` places this fixture, or `/add folder <absolute path>` places your own project.
+`/add sample` places this fixture, or `/add folder <absolute path>` places your own project. With `--view`,
+add them in the page (Add files, Add a folder or Use the sample project) before Start Agent.

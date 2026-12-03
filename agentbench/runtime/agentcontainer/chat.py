@@ -5,20 +5,45 @@ AgentSession open across turns, so the Agent owns its conversation history the
 same way it does across the Inputs of an SDK Case. Each turn goes through the
 same worker ``execute`` call and leaves request.json, result.json and framework
 evidence in ``steps/NNNN/``; Agent-native OTel lands in the shared ``otel/``.
+
+The worker also records the files of the Agent's working directory and of the
+added-files folder (``replay/`` and ``replay-added/``), with the recorder SDK
+Cases use. Only the chat page's Files view reads them; they are not evidence
+and never enter the trajectory.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 from agentbench.observe.store import atomic_json, environment_secrets, redact
 from . import mailbox
 
+# Where files added after the start go (agentbench.runtime.docker.copy_in.ADD_DIRECTORY).
+ADDED_FILES = "/opt/agent/home"
+
+
+def recorded_folders(manifest, added=ADDED_FILES):
+    """(archive directory, container folder) pairs recorded for the page's Files view.
+
+    The working directory is the declared workspace, else ``adapter.cwd``; an
+    Agent that declares neither has only the added-files folder recorded,
+    because its working directory is the Agent's own source tree.
+    """
+    from agentbench.observe.replay import ARCHIVES
+    workspace = (((manifest.get("evaluation") or {}).get("workspace") or {}).get("path")
+                 or (manifest.get("adapter") or {}).get("cwd"))
+    folders = [(ARCHIVES["workspace"], workspace)] if workspace else []
+    # A working directory that holds the added-files folder already shows it.
+    if not workspace or not PurePosixPath(added).is_relative_to(PurePosixPath(workspace)):
+        folders.append((ARCHIVES["added"], added))
+    return folders
+
 
 async def serve(root, inbox, output, *, session_id, session=None, invoke=None,
-                publish=None, poll=0.2):
+                publish=None, poll=0.2, recordings=None):
     """Answer turn files in order until the host posts the end marker.
 
     Args:
@@ -28,6 +53,7 @@ async def serve(root, inbox, output, *, session_id, session=None, invoke=None,
         session_id: Stable Agent session identity shared by every turn.
         session, invoke, publish: Test seams for the AgentSession, the worker
             ``execute`` call and the host-read permission publication.
+        recordings: Test seam for the folder recordings of the Files view.
     Returns:
         Zero after the end marker; turn failures stay in their result.json.
     """
@@ -43,6 +69,9 @@ async def serve(root, inbox, output, *, session_id, session=None, invoke=None,
     if publish is None:
         from agentbench.sdk.common.output_permissions import share_output as publish
     secrets = environment_secrets()
+    if recordings is None:
+        from agentbench.runtime.replay_lifecycle import FolderRecordings
+        recordings = FolderRecordings(recorded_folders(manifest), output, secrets=secrets)
     number = 1
     try:
         while True:
@@ -50,6 +79,8 @@ async def serve(root, inbox, output, *, session_id, session=None, invoke=None,
             while not request.is_file():
                 if mailbox.end_path(inbox).is_file():
                     return 0
+                # The added-files folder may appear with the first added file.
+                recordings.start_pending()
                 await asyncio.sleep(poll)
             value = mailbox.read_turn(request, number)
             folder = mailbox.step_directory(output, number)
@@ -62,14 +93,21 @@ async def serve(root, inbox, output, *, session_id, session=None, invoke=None,
             # input.json is the recorded Input of a step; trajectory readers take user turns from it.
             atomic_json(folder / "input.json", redact({"input_id": input_id, "payload": value["input"]}, secrets))
             atomic_json(folder / "request.json", redact(envelope, secrets))
-            await invoke(root, folder / "request.json", folder, session=session)
+            recordings.checkpoint("input_start", input_id)
+            try:
+                await invoke(root, folder / "request.json", folder, session=session)
+            finally:
+                recordings.checkpoint("input_end", input_id)
             # Atomic writes are owner-only; the host reads each answer while the chat runs.
             publish(folder)
+            for directory in recordings.directories():
+                publish(directory)
             number += 1
     finally:
         try:
             await session.aclose()
         finally:
+            recordings.finish()
             publish(output)
 
 

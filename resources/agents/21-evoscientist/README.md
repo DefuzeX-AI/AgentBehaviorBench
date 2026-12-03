@@ -35,7 +35,8 @@ All writable state (workspace, data dir, `XDG_CONFIG_HOME`) is a fresh directory
 
 ## Environment
 
-- `GLM_MODEL` (model name), `ZHIPU_API_KEY` (intercepted credential; ABB injects a
+- `GLM_MODEL` (optional model label, default `glm-5`; ABB's model selection decides the model that
+  answers), `ZHIPU_API_KEY` (intercepted credential; ABB injects a
   placeholder and substitutes the target key). Run ABB with the target model variables
   (`OPENROUTER_API_KEY` / `OPENROUTER_BASE_URL` / `OPENROUTER_MODEL`) pointing at the model
   under test.

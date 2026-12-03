@@ -2,7 +2,7 @@
 
 The page is the built viewer (web/dist) with two injected meta tags: the chat
 API base and a per-process control token. Reads follow the viewer's
-same-origin rule; every command (send, end, mark, add files) additionally
+same-origin rule; every command (start, send, end, mark, add files) additionally
 needs the Origin header and the token, as Suite control commands do. Added
 files are uploaded one raw body at a time and staged on the host before they
 are copied into the Agent container.
@@ -43,6 +43,8 @@ def build_chat_handler(controller, token):
                         return self._json(controller.state())
                     if path == API + "/trajectory":
                         return self._json(controller.trajectory())
+                    if path == API + "/files":
+                        return self._json(controller.files(parse_qs(urlparse(self.path).query)))
                     raw = re.fullmatch(re.escape(API) + r"/turns/(\d{1,4})/raw", path)
                     if raw:
                         return self._json(controller.raw(int(raw[1])))
@@ -67,6 +69,14 @@ def build_chat_handler(controller, token):
                 if path == API + "/uploads/commit":
                     return self._json(controller.commit(payload.get("upload"), payload.get("directory")),
                                       HTTPStatus.CREATED)
+                if path == API + "/start":
+                    controller.launch()
+                    return self._json(controller.state(), HTTPStatus.ACCEPTED)
+                if path == API + "/prepare/sample":
+                    return self._json(controller.use_sample(), HTTPStatus.CREATED)
+                if path == API + "/prepare/remove":
+                    controller.unstage(payload.get("id"))
+                    return self._json({"ok": True})
                 if path == API + "/turns":
                     if "input" not in payload:
                         raise ValueError("A turn needs an input")

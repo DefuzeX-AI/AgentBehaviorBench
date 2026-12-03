@@ -2,7 +2,8 @@
 
 Return facts matching this schema from supplied source evidence. Select the native
 ACP stdio command as argv, absolute container cwd, optional string input_key,
-permission_policy, and optional advertised auth_method. Missing optional values
+permission_policy (allow_once unless the deployment must refuse every request), and
+optional advertised auth_method. Missing optional values
 are null. Return framework="acp". Do not emit TOML, a Python binding, graph config,
 or an in_process adapter. Identity, launch, source metadata and SDK settings are
 assembled by BBA. Include no credentials or guessed command switches.

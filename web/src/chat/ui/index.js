@@ -2,4 +2,4 @@
 const modules = import.meta.glob('./*/index.js', { eager: true });
 
 export const ADAPTERS = Object.values(modules).map(module => module.default).filter(Boolean);
-export { adapterFor, adapterRequest, adapterUploads } from './registry.js';
+export { adapterFor, adapterPrepare, adapterRequest, adapterUploads } from './registry.js';

@@ -84,8 +84,9 @@ def terminal_chat(agent, args, environ, started):
             started(self)
             return directory
 
+    # The issue's package fixes the environment, so there is nothing to prepare before the start.
     run = run_chat(agent, output=args.output, environ=environ, timeout=args.timeout,
-                   session_factory=Session, choose=ask_choice, waiting=loading_line)
+                   session_factory=Session, choose=ask_choice, waiting=loading_line, prepare_first=False)
     return 0 if run is not None and run["status"] == "succeeded" else 1
 
 
@@ -131,7 +132,7 @@ def execute(args):
         if args.no_view:
             return terminal_chat(agent, chat, environ, lambda session: record(session.directory, "chat", []))
         from .chat import chat_in_page
-        return chat_in_page(agent, chat, environ,
+        return chat_in_page(agent, chat, environ, autostart=True,
                             started=lambda controller: record(controller.directory, "chat", []))
 
     outcome = {}
@@ -145,7 +146,7 @@ def execute(args):
         status = headless(agent, chat, environ, replay)
     else:
         from .chat import chat_in_page
-        status = chat_in_page(agent, chat, environ, started=replay,
+        status = chat_in_page(agent, chat, environ, started=replay, autostart=True,
                               guide="The inputs are sent automatically; press Ctrl+C here to stop.")
     return 0 if status == 0 and completed(outcome.get("progress") or [{"status": "not_sent"}]) else 1
 

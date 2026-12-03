@@ -18,6 +18,11 @@ from src.modules.assistant.schemas import CreateConversationCommand
 from src.modules.assistant.api import create_assistant_task, cancel_assistant_task, SendAssistantMessageCommand
 from src.modules.assistant.event_stream import subscribe_task_events
 init_db()
+# Upstream's server startup (server.py lifespan -> reconcile_data_sources) seeds the
+# built-in market data sources. Without them every quote, K-line and news tool found no
+# enabled provider and returned "no quote" at once, and the assistant task failed.
+from server import seed_data_sources
+seed_data_sources()
 with SessionLocal() as db:
     provider = AIService(name="ABB runtime", base_url=os.environ["ABB_AGENT_MODEL_BASE_URL"],
         api_key=os.environ["ABB_AGENT_MODEL_API_KEY"])

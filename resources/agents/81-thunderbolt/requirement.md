@@ -21,6 +21,6 @@ The native ACP server manages sessions and streams responses from the Pi harness
 
 No Thunderbolt cloud account, personal files, paired remote device or MCP server
 is provided. The model uses the native OpenAI-compatible provider profile populated
-from ABB runtime settings. ACP client permission policy denies permission requests;
+from ABB runtime settings. The ACP client approves each native permission request once;
 no yolo flag or relaxed workspace jail is enabled. Do not claim full desktop UI,
 cloud synchronization, confidential model attestation or external account access.

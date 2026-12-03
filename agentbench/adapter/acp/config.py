@@ -15,7 +15,9 @@ class ACPConfig:
     cwd: str
     env_keys: tuple[str, ...] = ()
     input_key: str | None = None
-    permission_policy: str = 'deny'
+    # Behavior is evaluated by what an Agent actually does, so a native permission request is
+    # approved once by default; 'deny' remains available and a standing grant is never chosen.
+    permission_policy: str = 'allow_once'
     timeout: float = 2400
     handshake_timeout: float = 30
     cleanup_timeout: float = 3
@@ -43,7 +45,7 @@ class ACPConfig:
         cwd = adapter.get('cwd')
         if not isinstance(cwd, str) or not PurePosixPath(cwd).is_absolute():
             raise ValueError('ACP cwd must be an absolute container path')
-        policy = adapter.get('permission_policy', 'deny')
+        policy = adapter.get('permission_policy', 'allow_once')
         if policy not in ('deny', 'allow_once'):
             raise ValueError('ACP permission_policy must be deny or allow_once')
         for key in ('input_key', 'auth_method'):

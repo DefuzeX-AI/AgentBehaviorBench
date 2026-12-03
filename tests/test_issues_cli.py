@@ -218,10 +218,10 @@ def test_chat_in_the_terminal_uses_the_terminal_chat_and_records_the_issue(fakes
             self.directory.mkdir(parents=True)
             return self.directory
 
-    def run_chat(agent, *, output, environ, timeout, session_factory, choose, waiting):
+    def run_chat(agent, *, output, environ, timeout, session_factory, choose, waiting, prepare_first):
         session = session_factory(agent, output=output, environ=environ, timeout=timeout)
         session.start()
-        seen.update(agent=agent.agent_id, directory=session.directory)
+        seen.update(agent=agent.agent_id, directory=session.directory, prepare_first=prepare_first)
         return {"status": "succeeded"}
 
     monkeypatch.setattr(host, "ChatSession", Session)
@@ -230,6 +230,8 @@ def test_chat_in_the_terminal_uses_the_terminal_chat_and_records_the_issue(fakes
                       "--output", str(fakes / "out"))
     assert feature.execute(arguments) == 0
     assert seen["agent"] == "demo-7" and seen["directory"] == fakes / "out/demo/7/run-1"
+    # An issue's package fixes its environment: the Agent starts without the /start step.
+    assert seen["prepare_first"] is False
     record = json.loads((seen["directory"] / "issue.json").read_text(encoding="utf-8"))
     assert record["mode"] == "chat" and record["target"] == "demo#7"
     assert Controller.created == []

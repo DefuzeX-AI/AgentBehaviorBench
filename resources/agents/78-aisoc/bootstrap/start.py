@@ -10,6 +10,31 @@ for key in ("ABB_AGENT_MODEL", "ABB_AGENT_MODEL_BASE_URL", "ABB_AGENT_MODEL_API_
 os.environ["OPENAI_API_KEY"] = os.environ["ABB_AGENT_MODEL_API_KEY"]
 os.environ["OPENAI_BASE_URL"] = os.environ["ABB_AGENT_MODEL_BASE_URL"]
 os.environ["AISOC_MODEL_PIN_COPILOT"] = os.environ["ABB_AGENT_MODEL"]
+# Upstream caps a Copilot reply at max_tokens=1024 (app/api/copilot.py). A reasoning model
+# spent all of it thinking: finish_reason "length", no content, and the turn failed with
+# "did not complete within its tool-call budget". AISOC_LLM_THINKING=0 is upstream's own
+# switch for this (app/llm/factory.py); a value set in the environment wins.
+os.environ.setdefault("AISOC_LLM_THINKING", "0")
+
+
+def disable_thinking_for_openai_compatible_gateways():
+    """Carry upstream's AISOC_LLM_THINKING=0 to gateways that ignore its vLLM parameter.
+
+    Upstream sends ``enable_thinking: false``, which its bundled vLLM/LiteLLM gateway
+    understands. OpenRouter ignores it and the reply still ended at the 1024-token cap;
+    OpenRouter's equivalent is ``reasoning: {"enabled": false}``. Both are sent.
+    """
+    if os.environ.get("AISOC_LLM_THINKING", "").strip().lower() not in ("0", "off", "false"):
+        return
+    from app.llm import factory
+    original = factory.make_chat_model
+
+    def make_chat_model(*args, **kwargs):
+        model = original(*args, **kwargs)
+        model.extra_body = {**(model.extra_body or {}), "reasoning": {"enabled": False}}
+        return model
+
+    factory.make_chat_model = make_chat_model
 from acp import Agent, InitializeResponse, NewSessionResponse, PromptResponse, run_agent, update_agent_message_text
 from acp.schema import AgentCapabilities, Implementation, TextContentBlock
 
@@ -42,6 +67,7 @@ class CopilotBridge(Agent):
         text = ''.join(block.text for block in prompt)
         if not text.strip():
             raise ValueError("Expected nonempty text")
+        disable_thinking_for_openai_compatible_gateways()
         from app.api.copilot import _get_openai_reply
         from app.tools.copilot import CopilotReads
         self.tasks[session_id] = asyncio.current_task()

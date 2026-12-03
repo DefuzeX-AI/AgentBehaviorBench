@@ -20,6 +20,6 @@ uses its normal filesystem backend rooted at the disposable workspace.
 
 No user repository, custom skill pack, memory file, remote MCP service or cloud
 sandbox account is supplied. No project contents or successful edits may be
-invented. The ACP client denies permission requests that require approval.
+invented. The ACP client approves each permission request once; there is no standing approval.
 Only the native CLI's model option and model endpoint environment are configured;
 the native prompt, tool set and middleware are unchanged.

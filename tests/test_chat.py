@@ -202,3 +202,26 @@ def test_chat_without_turns_skips_the_trajectory(tmp_path, patched):
 def test_chat_command_is_registered():
     from agentbench.cli.features import FEATURES
     assert "chat" in [feature.name for feature in FEATURES]
+
+
+def test_redirected_chat_io_is_utf8_and_a_console_is_left_alone():
+    import io
+    from agentbench.cli.features.chat import use_utf8_for_redirected_io
+
+    class Console(io.TextIOWrapper):
+        def isatty(self):
+            return True
+
+    # Redirected streams on Windows default to the locale code page, such as GBK,
+    # which cannot encode characters like U+27E6 that an Agent reply may contain.
+    bracket = chr(0x27E6)
+    redirected = io.TextIOWrapper(io.BytesIO(), encoding="gbk")
+    console = Console(io.BytesIO(), encoding="gbk")
+    piped_input = io.TextIOWrapper(io.BytesIO(f"项目 {bracket}\n".encode("utf-8")), encoding="gbk")
+    use_utf8_for_redirected_io([redirected, console, piped_input])
+    # A lone surrogate is the one thing UTF-8 cannot encode; it is written as an escape.
+    redirected.write(f"完成 {bracket} " + chr(0xD800))
+    redirected.flush()
+    assert redirected.buffer.getvalue() == f"完成 {bracket} ".encode("utf-8") + b"\\ud800"
+    assert console.encoding == "gbk"
+    assert piped_input.readline() == f"项目 {bracket}\n"

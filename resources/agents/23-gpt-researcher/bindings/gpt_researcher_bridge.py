@@ -47,16 +47,34 @@ Prerequisites and ownership: the image installs the upstream source per
 ``langgraph.json`` (Python 3.12, dependency ``./multi_agents``), so
 ``multi_agents.agents`` is importable.  Provider and retriever credentials are
 deployment concerns supplied under environment variable names
-(``OPENAI_API_KEY`` via model interception, ``TAVILY_API_KEY``); no secret
+(``OPENAI_API_KEY`` via model interception, optional ``TAVILY_API_KEY``); no secret
 value appears in this file.  The binding owns no long-lived resources: the
 native agent, its compiled graph and its ``./outputs/run_...`` report files
 are created and managed by native code per invocation, so there is nothing
 for ``close()`` to release.
 """
 
+import json
+import os
 from typing import TypedDict
 
 from langchain_core.runnables.config import RunnableConfig
+
+# Upstream's default retriever is Tavily, which needs TAVILY_API_KEY. Without a
+# key every search fails and the report has no sources, so use upstream's
+# keyless DuckDuckGo retriever (``ddgs`` is in agent/requirements.txt). An
+# explicit RETRIEVER, or a Tavily key, keeps upstream's own choice.
+if not os.environ.get("RETRIEVER"):
+    os.environ["RETRIEVER"] = "tavily" if os.environ.get("TAVILY_API_KEY") else "duckduckgo"
+
+# Upstream caps most calls at max_tokens=4000 (gpt_researcher/utils/llm.py), sized
+# for gpt-4o. A reasoning model spends that budget thinking: the writer step then
+# ends with finish_reason "length" and no content ten times in a row, and the run
+# fails with "'NoneType' object is not a mapping". LLM_KWARGS is upstream's own
+# override of the per-call arguments; raise the output budget through it. A value
+# set in the environment wins.
+if not os.environ.get("LLM_KWARGS"):
+    os.environ["LLM_KWARGS"] = json.dumps({"max_tokens": 16000})
 
 # Native defaults preserved from the upstream task template (multi_agents
 # task.json / the inline template in multi_agents/agent.py).  follow_guidelines

@@ -7,6 +7,10 @@ framework = "acp"
 [evaluation]
 replay_safe = false
 
+[evaluation.workspace]
+path = "/workspace/project"
+initial_state = "empty"
+
 [source]
 repository = "https://github.com/MervinPraison/PraisonAI"
 revision = "b55a75bfe096ccf22e65aa267646738ee497accd"
@@ -30,8 +34,8 @@ workdir = "/opt/agent"
 type = "acp"
 transport = "stdio"
 command = ["python", "/opt/agent/bootstrap/start.py"]
-cwd = "/workspace"
-permission_policy = "deny"
+cwd = "/workspace/project"
+permission_policy = "allow_once"
 
 [llm_interception]
 trust_plugin = "pem-env"

@@ -1,7 +1,7 @@
 // Agent-specific chat UI.
 //
 // Each folder under web/src/chat/ui/ is one adapter. Its index.js default-exports
-//   { id, agents, readRequest, Request, uploads, Composer }
+//   { id, agents, readRequest, Request, uploads, Composer, prepare }
 // Only id and agents are required. The general/ folder has no index.js: it holds
 // the shared composer parts, not an adapter.
 // - agents: the registry Agent IDs the adapter serves;
@@ -25,6 +25,11 @@
 //   for every Agent. onSend(value) sends one turn (text or a JSON value) and
 //   resolves to whether it was sent. The page adds a "Free text" switch that
 //   falls back to general/TextComposer.jsx.
+// - prepare: { description }, text shown before the Agent is started, where the
+//   page lets the user add files first (general/PreparePanel.jsx). It explains
+//   what this Agent needs in place when it starts. The named `uploads` entries
+//   are offered there too. Whether files are required is not decided here: the
+//   server reads it from the unit's agent.toml and refuses the start without them.
 // ui/index.js discovers the folders, so adding an adapter needs no other edit.
 
 export function adapterFor(adapters, agentId) {
@@ -40,6 +45,12 @@ export function adapterRequest(adapter, call) {
   } catch {
     return null;
   }
+}
+
+// The adapter's explanation for the page shown before the Agent starts, or ''.
+export function adapterPrepare(adapter) {
+  const description = adapter?.prepare?.description;
+  return typeof description === 'string' ? description.trim() : '';
 }
 
 // The adapter's named add-menu entries, each with whether it still takes files.

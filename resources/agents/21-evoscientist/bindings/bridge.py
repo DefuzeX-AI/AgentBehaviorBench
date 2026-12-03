@@ -67,9 +67,10 @@ def _message_record(message):
 
 class EvoScientistGraph:
     def __init__(self):
-        model = os.environ.get("GLM_MODEL", "").strip()
-        if not model:
-            raise RuntimeError("GLM_MODEL is required")
+        # The name only labels upstream's request on the intercepted GLM route; ABB's model
+        # selection decides the model that answers. Requiring it stopped every run on a host
+        # whose .env has no GLM settings. "glm-5" is a model upstream's context table knows.
+        model = os.environ.get("GLM_MODEL", "").strip() or "glm-5"
         if not os.environ.get("ZHIPU_API_KEY"):
             raise RuntimeError("ZHIPU_API_KEY is required")
         # Disposable per-session state: workspace (agent files, memories, skills), data dir

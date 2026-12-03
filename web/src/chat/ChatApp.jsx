@@ -9,10 +9,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import ReplayMessage from '../cases/ReplayMessage.jsx';
 import useLiveJson from '../useLiveJson.js';
 import {
-  addedMessage, chatTimeline, clarificationCalls, clarificationChoices, delegatedReplies, flattenTrajectory, formatDateTime, formatTime, ownerUnknown, PHASE_LABELS, recordSources, SOURCE_TITLES,
+  addedMessage, chatTimeline, clarificationCalls, clarificationChoices, delegatedReplies, flattenTrajectory, formatDateTime, formatTime, ownerUnknown, PHASE_LABELS, preparedMessage, recordSources, SOURCE_TITLES,
   STEP_TITLES, stepKind, stepMarks, stepSummary, trajectoryStats,
 } from './chatModel.js';
-import { ADAPTERS, adapterFor, adapterRequest, adapterUploads } from './ui/index.js';
+import ChatFiles from './ChatFiles.jsx';
+import { ADAPTERS, adapterFor, adapterPrepare, adapterRequest, adapterUploads } from './ui/index.js';
+import PreparePanel from './ui/general/PreparePanel.jsx';
 import TextComposer from './ui/general/TextComposer.jsx';
 import './chat.css';
 
@@ -68,7 +70,7 @@ function AgentReply({ output, request, custom, delegated, awaitingChoice, disabl
   </div>;
 }
 
-function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding }) {
+function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding, onStart, onSample, onRemove }) {
   const [freeText, setFreeText] = useState(false);
   const [selectedTurn, setSelectedTurn] = useState(null);
   const choices = useMemo(() => clarificationChoices(trajectory?.document), [trajectory?.document]);
@@ -92,7 +94,10 @@ function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding }
   const turns = state?.turns || [];
   const canSend = state?.phase === 'ready' && !sending;
   const canAdd = ['ready', 'busy'].includes(state?.phase) && !adding;
-  const timeline = chatTimeline(turns, state?.attachments);
+  const timeline = chatTimeline(turns, state?.attachments, state?.prepared);
+  // The Agent is not running yet: the pane shows what can be prepared and the start button.
+  const notStarted = ['preparing', 'starting'].includes(state?.phase);
+  const neverStarted = state?.phase === 'ended' && state?.result?.status === 'not_started';
   const picked = folder => async event => {
     const files = [...event.target.files];
     event.target.value = '';
@@ -132,8 +137,13 @@ function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding }
     <div className="chat-messages" onScroll={({ currentTarget: list }) => {
       followReplies.current = list.scrollHeight - list.clientHeight - list.scrollTop < 40;
     }}>
-      {!turns.length && <div className="chat-empty">The Agent is running. Send a message to start the conversation.</div>}
-      {timeline.map(({ turn, added }) => added ? <div className="chat-notice" key={`added-${added.added_at}-${added.container_path}`}>
+      {notStarted && <PreparePanel agentId={state.agent_id} phase={state.phase} prepare={state.prepare}
+        description={adapterPrepare(adapter)} uploads={uploads} adding={adding}
+        onAdd={onAdd} onSample={onSample} onRemove={onRemove} onStart={onStart} />}
+      {neverStarted && <div className="chat-empty">The chat ended before the Agent was started. Nothing was run.</div>}
+      {timeline.map(({ turn, added, prepared }) => prepared ? <div className="chat-notice" key={`prepared-${prepared.container_path}-${prepared.source}`}>
+        <PaperClipOutlined /><span>{preparedMessage(prepared)}</span><time>{formatTime(prepared.added_at)}</time>
+      </div> : added ? <div className="chat-notice" key={`added-${added.added_at}-${added.container_path}`}>
         <PaperClipOutlined /><span>{addedMessage(added)}</span><time>{formatTime(added.added_at)}</time>
       </div> : <div className="chat-turn" key={turn.turn}>
         <div className="chat-user">
@@ -163,10 +173,13 @@ function Conversation({ state, trajectory, api, onSend, sending, onAdd, adding }
               : <span className="chat-thinking">No subagent reply recorded{state.phase === 'ended' ? '.' : ' yet.'}</span>}</div>
           </div>)}
       </div>)}
+      {/* Below the notices of files placed before the start, which come first. */}
+      {!turns.length && ['ready', 'busy'].includes(state?.phase)
+        && <div className={`chat-empty ${timeline.length ? 'after-notices' : ''}`}>The Agent is running. Send a message to start the conversation.</div>}
       {state?.phase === 'stopped' && <div className="chat-agent-error">The chat stopped: {state.error}. End the chat to save its records.</div>}
       <div ref={bottom} />
     </div>
-    {(() => {
+    {!notStarted && !neverStarted && (() => {
       // An Agent's own composer (web/src/chat/ui/<name>/) replaces the text box inside the shared frame.
       const Composer = !freeText && adapter?.Composer ? adapter.Composer : TextComposer;
       const frame = {
@@ -264,16 +277,19 @@ function PathRow({ label, path }) {
 // The end-of-chat dialog names only the trajectory and the run directory holding everything else.
 function EndedPaths({ state }) {
   const result = state.result || {};
+  if (result.status === 'not_started') return <p>The Agent was never started. Nothing was run and no records were saved.</p>;
   return <div className="records">
     {result.error && <div className="chat-agent-error">{result.error}</div>}
     {state.trajectory_path ? <PathRow label="ATIF trajectory" path={state.trajectory_path} />
       : <div className="chat-agent-error">ATIF trajectory not saved ({result.atif?.status || 'unavailable'}){result.atif?.error ? `: ${result.atif.error}` : ''}</div>}
-    <PathRow label="Run directory" path={state.directory} />
+    {state.directory && <PathRow label="Run directory" path={state.directory} />}
   </div>;
 }
 
-function Workbench({ state, trajectory, onEnd, onShowPaths, onMark, onUnmark }) {
+function Workbench({ api, state, trajectory, onEnd, onShowPaths, onMark, onUnmark }) {
   const [follow, setFollow] = useState(true);
+  // The right pane shows the trajectory or the files of the Agent container.
+  const [tab, setTab] = useState('trajectory');
   const [expanded, setExpanded] = useState(null);
   const document = trajectory?.document;
   const rows = useMemo(() => flattenTrajectory(document), [document]);
@@ -281,8 +297,8 @@ function Workbench({ state, trajectory, onEnd, onShowPaths, onMark, onUnmark }) 
   // The panel scrolls on its own; while Follow is on, every refreshed preview keeps its end in view.
   const panel = useRef(null);
   useEffect(() => {
-    if (follow && panel.current) panel.current.scrollTo({ top: panel.current.scrollHeight, behavior: 'smooth' });
-  }, [document, follow]);
+    if (tab === 'trajectory' && follow && panel.current) panel.current.scrollTo({ top: panel.current.scrollHeight, behavior: 'smooth' });
+  }, [document, follow, tab]);
   const exportDocument = () => {
     const blob = new Blob([JSON.stringify(document, null, 2)], { type: 'application/json' });
     const link = Object.assign(window.document.createElement('a'), { href: URL.createObjectURL(blob), download: 'trajectory.atif.json' });
@@ -316,14 +332,21 @@ function Workbench({ state, trajectory, onEnd, onShowPaths, onMark, onUnmark }) 
   return <section className="workbench">
     <header className="workbench-header"><strong>Workbench</strong>
       {ended ? <Button size="small" icon={<FolderOutlined />} onClick={onShowPaths}>Record paths</Button>
-        : <Popconfirm title="End the chat?" description="The Agent container stops, then the trajectory and all records are saved." okText="End" cancelText="Cancel"
+        : <Popconfirm title="End the chat?" okText="End" cancelText="Cancel"
+          description={state?.phase === 'preparing' ? 'The Agent has not been started. Nothing is run or saved.'
+            : 'The Agent container stops, then the trajectory and all records are saved.'}
           onConfirm={onEnd} disabled={!state || state.phase === 'starting' || ending}>
           <Button danger size="small" icon={<PoweroffOutlined />} loading={ending}>End chat</Button></Popconfirm>}
     </header>
     <div className="workbench-meta">{formatDateTime(state?.turns?.[0]?.sent_at) || 'Waiting for the first turn'}{state?.run_id && <span> · {state.run_id}</span>}</div>
-    <div className="workbench-section"><span><RightOutlined rotate={90} /> Trajectory</span></div>
+    <div className="workbench-section" role="tablist">
+      {[['trajectory', 'Trajectory'], ['files', 'Files']].map(([key, label]) =>
+        <button key={key} type="button" role="tab" aria-selected={tab === key} className={`workbench-tab ${tab === key ? 'active' : ''}`}
+          onClick={() => setTab(key)}>{label}</button>)}
+    </div>
     {/* Scrolling up by hand stops following, so the reader is not pulled back to the end. */}
-    <div className="workbench-body" ref={panel} onWheel={event => { if (event.deltaY < 0 && follow) setFollow(false); }}>{trajectoryBody}</div>
+    <div className="workbench-body" ref={panel} onWheel={event => { if (event.deltaY < 0 && follow) setFollow(false); }}>
+      {tab === 'files' ? <ChatFiles api={api} phase={state?.phase} /> : trajectoryBody}</div>
     <Modal open={!!expanded} onCancel={() => setExpanded(null)} footer={null} width={760} title={expanded ? `Step #${expanded.step_id}` : ''}>
       <pre className="step-json">{expanded && JSON.stringify(expanded, null, 2)}</pre>
     </Modal>
@@ -387,6 +410,18 @@ function ChatPage({ api, token }) {
   const end = async () => {
     try { await command('/end'); refresh(); } catch (error) { message.error(error.message); }
   };
+  // Before the start: the server refuses a start that lacks required files.
+  const start = async () => {
+    try { await command('/start'); refresh(); } catch (error) { message.error(error.message); }
+  };
+  const useSample = async () => {
+    try { message.success(addedMessage(await command('/prepare/sample'))); } catch (error) { message.error(error.message); }
+    finally { refresh(); }
+  };
+  const removeStaged = async id => {
+    try { await command('/prepare/remove', { id }); } catch (error) { message.error(error.message); }
+    finally { refresh(); }
+  };
   const saveMark = async () => {
     if (!reason.trim()) { message.warning('Enter a reason for the mark'); return; }
     try {
@@ -411,9 +446,10 @@ function ChatPage({ api, token }) {
   };
 
   return <div className="chat-layout" style={{ gridTemplateColumns: `${width}% 8px minmax(0, 1fr)` }}>
-    <Conversation state={state} trajectory={trajectory} api={api} onSend={send} sending={sending} onAdd={add} adding={adding} />
+    <Conversation state={state} trajectory={trajectory} api={api} onSend={send} sending={sending} onAdd={add} adding={adding}
+      onStart={start} onSample={useSample} onRemove={removeStaged} />
     <div className="chat-divider" onMouseDown={drag} role="separator" aria-orientation="vertical" />
-    <Workbench state={state} trajectory={trajectory} onEnd={end} onShowPaths={showPaths} onUnmark={unmark}
+    <Workbench api={api} state={state} trajectory={trajectory} onEnd={end} onShowPaths={showPaths} onUnmark={unmark}
       onMark={row => { setMarking(row); setReason(''); }} />
     <Modal open={!!marking} title={marking ? `Mark step #${marking.step.step_id} (${STEP_TITLES[stepKind(marking.step)]})` : ''}
       okText="Save mark" cancelText="Cancel" onOk={saveMark} onCancel={() => setMarking(null)} destroyOnHidden>

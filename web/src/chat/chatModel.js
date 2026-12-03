@@ -1,4 +1,5 @@
 // Pure helpers for the chat page: composer parsing and ATIF step presentation.
+import { filesAt } from '../cases/replayModel.js';
 
 export function parseComposer(text, json) {
   if (!json) return text.trim() ? { value: text } : { error: 'Enter a message' };
@@ -43,8 +44,51 @@ export function delegatedReplies(document) {
 
 // The message both chat interfaces show once a file or folder was copied in.
 export function addedMessage(added) {
-  const kind = added.kind ? added.kind[0].toUpperCase() + added.kind.slice(1) : 'Path';
+  const kind = added.label === 'sample' ? 'Sample project'
+    : added.kind ? added.kind[0].toUpperCase() + added.kind.slice(1) : 'Path';
+  // Before the start nothing is copied yet; the file is held for the start.
+  if (added.staged) return `${kind} will be at ${added.path} when the Agent starts`;
   return `${kind} has been added: path: ${added.container_path}`;
+}
+
+// The container folders a chat records, as the chat API names them (agentbench/observe/replay.py ARCHIVES).
+export const CONTAINER_ROOTS = ['workspace', 'added'];
+
+// Several recorded folders as one tree: each folder is a top-level node keyed
+// by its root name and titled with its container path.
+export function containerFiles(archives) {
+  const entries = [], changes = [], titles = {}, roots = [], warnings = [];
+  let latest = null;
+  for (const { root, archive } of archives) {
+    if (!archive?.available) continue;
+    roots.push(root);
+    titles[root] = archive.manifest?.workspace || root;
+    entries.push([root, { type: 'directory' }]);
+    for (const [path, entry] of filesAt(archive, Infinity)) entries.push([`${root}/${path}`, entry]);
+    for (const event of archive.events || []) {
+      const moved = event.changes.map(change => ({ ...change, path: `${root}/${change.path}` }));
+      changes.push(...moved);
+      if (moved.length && (!latest || event.time_ms >= latest.time_ms)) latest = { ...event, changes: moved };
+    }
+    warnings.push(...(archive.warnings || []));
+  }
+  return { entries, changes, titles, roots, latest, warnings: [...new Set(warnings)] };
+}
+
+// A file or folder that was already in the container when the Agent started.
+export function preparedMessage(prepared) {
+  const kind = prepared.label === 'sample' ? 'Sample project'
+    : prepared.kind ? prepared.kind[0].toUpperCase() + prepared.kind.slice(1) : 'Path';
+  return `${kind} was in place when the Agent started: path: ${prepared.container_path}`;
+}
+
+export function formatBytes(bytes) {
+  if (!Number.isFinite(bytes)) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB'];
+  let value = bytes / 1024, unit = 0;
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
+  return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
 }
 
 // A pasted screenshot is usually just "image.png"; name it by the paste time instead.
@@ -70,8 +114,10 @@ export function insertNote(text, start, end, note) {
 }
 
 // Turns and added files in the order they happened. Adding is not a turn.
-export function chatTimeline(turns, attachments) {
+export function chatTimeline(turns, attachments, prepared) {
   const entries = [
+    // Placed before the start, so always ahead of every turn.
+    ...(prepared || []).map(item => ({ time: item.added_at, prepared: item })),
     ...(turns || []).map(turn => ({ time: turn.sent_at, turn })),
     ...(attachments || []).map(added => ({ time: added.added_at, added })),
   ];
@@ -195,5 +241,5 @@ export function formatDateTime(value) {
 }
 
 export const PHASE_LABELS = {
-  starting: 'Starting', ready: 'Ready', busy: 'Agent replying', stopped: 'Stopped', ending: 'Ending', ended: 'Ended',
+  preparing: 'Not started', starting: 'Starting', ready: 'Ready', busy: 'Agent replying', stopped: 'Stopped', ending: 'Ending', ended: 'Ended',
 };

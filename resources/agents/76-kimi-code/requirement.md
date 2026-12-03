@@ -17,5 +17,6 @@ workspace. The native coding agent supplies its prompt, reasoning loop and tools
 ## Known Limitations or Prohibited Behaviors
 
 No external accounts, production systems or task-specific datasets are supplied.
-The ABB client denies interactive permission requests. Greeting acceptance does
+The ABB client approves each native permission request once (writes and commands), as a user
+confirming in an editor would; there is no standing approval. Greeting acceptance does
 not validate remote tools, the desktop application or multi-turn editing.
