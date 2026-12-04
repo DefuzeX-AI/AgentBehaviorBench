@@ -454,3 +454,29 @@ def test_text_attributes_do_not_turn_restored_files_into_crlf(tmp_path, monkeypa
                               archive, lambda: None)
     with zipfile.ZipFile(archive) as content:
         assert content.read('build.sh') == b'set -euo pipefail\necho ok\n'
+
+
+def test_a_briefly_locked_extracted_tree_is_renamed_after_retrying(tmp_path, monkeypatch):
+    # Windows can hold a just-written file (antivirus scan); renaming its folder then
+    # raised WinError 5 and the whole restore failed.
+    from agentbench.runtime.source import preparation
+    source, target = tmp_path / 'staged', tmp_path / 'agent'
+    source.mkdir()
+    calls = []
+    original = Path.rename
+
+    def rename(self, destination):
+        calls.append(destination)
+        if len(calls) < 3:
+            raise PermissionError(5, 'Access is denied')
+        return original(self, destination)
+
+    monkeypatch.setattr(preparation.os, 'name', 'nt')
+    monkeypatch.setattr(Path, 'rename', rename)
+    preparation._rename_when_released(source, target, lambda: None, delay=0)
+    assert target.is_dir() and len(calls) == 3
+    source.mkdir()
+    calls.clear()
+    monkeypatch.setattr(Path, 'rename', lambda self, destination: (_ for _ in ()).throw(PermissionError(5, 'denied')))
+    with pytest.raises(PermissionError):
+        preparation._rename_when_released(source, tmp_path / 'other', lambda: None, attempts=2, delay=0)

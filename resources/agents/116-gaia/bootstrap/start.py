@@ -39,7 +39,11 @@ def start_deployment():
         '{host, {127,0,0,1}, ' + rabbit_aliases + '}.\n'
     )
     password = secrets.token_urlsafe(24)
+    # BLOB_STORE=local refuses to start unless LOCAL_FILE_STORAGE_PATH is a mounted volume
+    # ("File uploads are not set up on this instance"). /tmp is the container's own tmpfs
+    # mount; files there last for the session, which is all a disposable chat or Case needs.
     env = dict(os.environ, ENV="selfhost", AUTH_MODE="local", BLOB_STORE="local",
+        LOCAL_FILE_STORAGE_PATH="/tmp",
         PYTHONPATH="/app/apps/api:/app/libs",
         MONGO_DB="mongodb://127.0.0.1:27017/gaia", REDIS_URL="redis://127.0.0.1:6379/0",
         CHROMADB_HOST="127.0.0.1", CHROMADB_PORT="8001",

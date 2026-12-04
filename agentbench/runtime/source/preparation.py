@@ -77,6 +77,24 @@ def _prepare_installation(root, check, output_fn):
     output_fn('Installation inputs: ' + action + ' .... OK')
 
 
+def _rename_when_released(source, target, check, *, attempts=20, delay=0.5):
+    """Rename a freshly extracted tree, waiting while Windows still holds one of its files.
+
+    On Windows a just-written file can stay open for a moment (antivirus scanning,
+    search indexing), and renaming its folder then fails with WinError 5. The
+    restore used to fail outright; it now retries for up to ``attempts * delay`` s.
+    """
+    for attempt in range(attempts):
+        try:
+            source.rename(target)
+            return
+        except PermissionError:
+            if os.name != 'nt' or attempt == attempts - 1:
+                raise
+            check()
+            time.sleep(delay)
+
+
 def _prepare_git_source(root, spec, target, record_path, cache_dir, check, output_fn):
     record = json.loads(record_path.read_text(encoding='utf-8')) if record_path.exists() else None
     if record and (record['repository'], record['revision']) != (spec.repository, spec.revision):
@@ -102,7 +120,7 @@ def _prepare_git_source(root, spec, target, record_path, cache_dir, check, outpu
                                      'files': inventory}), encoding='utf-8')
         os.replace(state, record_path)
         if not target.exists():
-            staged.rename(target)
+            _rename_when_released(staged, target, check)
         else:
             for name in missing:
                 check()

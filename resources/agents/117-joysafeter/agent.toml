@@ -16,7 +16,9 @@ method = "git"
 [runtime]
 type = "docker"
 execution = "oneshot"
-timeout_sec = 300
+# The Copilot manager runs analyst, architect and validator sub-agents; one request made
+# 30 model calls and was still working when the 300 s turn limit ended it.
+timeout_sec = 900
 
 [build]
 context = "."

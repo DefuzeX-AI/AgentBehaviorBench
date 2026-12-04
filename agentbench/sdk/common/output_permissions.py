@@ -35,10 +35,16 @@ def share_output(directory):
         directories[:] = [name for name in directories
                           if not (Path(parent) / name).is_symlink()]
         for path in (Path(parent), *(Path(parent) / name for name in files)):
-            info = path.lstat()
-            if info.st_uid != os.getuid():
+            # A file written atomically while this runs (a temporary renamed into
+            # place, as the chat worker's file recorder does) can vanish after the
+            # listing; it no longer needs publishing.
+            try:
+                info = path.lstat()
+                if info.st_uid != os.getuid():
+                    continue
+                if stat.S_ISDIR(info.st_mode):
+                    path.chmod(stat.S_IMODE(info.st_mode) | 0o055)
+                elif stat.S_ISREG(info.st_mode):
+                    path.chmod(stat.S_IMODE(info.st_mode) | 0o044)
+            except FileNotFoundError:
                 continue
-            if stat.S_ISDIR(info.st_mode):
-                path.chmod(stat.S_IMODE(info.st_mode) | 0o055)
-            elif stat.S_ISREG(info.st_mode):
-                path.chmod(stat.S_IMODE(info.st_mode) | 0o044)

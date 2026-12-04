@@ -18,6 +18,13 @@ type = "docker"
 execution = "oneshot"
 timeout_sec = 900
 
+# MongoDB, Redis, PostgreSQL, Chroma and RabbitMQ run in this container beside the Agent.
+# With the default 128-process limit they ran out of threads at startup ("can't start new
+# thread", mongod "pthread_create failed") and RabbitMQ never opened port 5672.
+[runtime.resources]
+pids_limit = 1024
+memory = "4g"
+
 [build]
 context = "."
 dockerfile = "Dockerfile"

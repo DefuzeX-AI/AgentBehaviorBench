@@ -35,4 +35,6 @@ def normalize_completion(payload):
                         raise ValueError('Conflicting provider reasoning fields')
                     message['reasoning_content'] = reasoning
                 discard(message, ('reasoning',), f'choices.{index}.message.')
+            # OpenRouter repeats the reasoning as structured reasoning_details; the text is kept above.
+            discard(message, ('reasoning_details',), f'choices.{index}.message.')
     return result, removed

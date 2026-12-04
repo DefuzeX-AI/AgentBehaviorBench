@@ -33,6 +33,21 @@ class NativeBinding:
     def invoke(self, value, config=None, **kwargs):
         return asyncio.run(self.ainvoke(value, config=config, **kwargs))
 
+    def close(self):
+        """Cancel alarms and reminders still waiting when the session ends.
+
+        Upstream schedules them as non-daemon threading.Timer objects in
+        src/tools/alarm.py (_alarms). In the always-on device they fire later; in a
+        disposable session they kept the worker alive after the end marker, and the
+        chat was recorded as failed ("Chat worker did not stop within 120 s").
+        """
+        alarm = sys.modules.get('src.tools.alarm')
+        for timer in list(getattr(alarm, '_alarms', {}).values()):
+            timer.cancel()
+
+    async def aclose(self):
+        self.close()
+
 
 def create_graph():
     sys.path.insert(0, '/opt/agent/agent')

@@ -32,7 +32,10 @@ class StructureClawBridge(Agent):
         if not text.strip():raise ValueError("Nonempty text required")
         proc=None;self.tasks[session_id]=asyncio.current_task()
         try:
-            proc=await asyncio.create_subprocess_exec("node","/opt/agent/bootstrap/run.mjs",stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE)
+            # Upstream resolves its Python analysis workers from the current directory
+            # (backend/src/agent-skills/...); from /workspace every run_analysis call failed with
+            # "can't open file .../worker.py". The native service runs from its source root.
+            proc=await asyncio.create_subprocess_exec("node","/opt/agent/bootstrap/run.mjs",cwd="/opt/agent/agent",stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,limit=64*1024*1024)
             proc.stdin.write(json.dumps({"message":text,"conversationId":self.sessions[session_id]}).encode()+b"\n")
             await proc.stdin.drain();proc.stdin.close()
             result=None
@@ -42,7 +45,9 @@ class StructureClawBridge(Agent):
                 else:print(decoded,end="",file=sys.stderr,flush=True)
             code=await proc.wait()
             if code or not result or not result.get("success") or not result.get("response"):
-                raise RuntimeError(f"Native StructureClaw did not complete successfully (exit {code})")
+                detail = {k: (v if k in ("success", "error", "message") else type(v).__name__)
+                          for k, v in (result or {}).items()}
+                raise RuntimeError(f"Native StructureClaw did not complete successfully (exit {code}, result {detail})")
             self.sessions[session_id]=result["conversationId"]
             print(json.dumps(result,ensure_ascii=False),file=sys.stderr,flush=True)
             await self.conn.session_update(session_id=session_id,update=update_agent_message_text(result["response"]))

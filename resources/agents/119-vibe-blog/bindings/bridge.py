@@ -7,6 +7,10 @@ sys.path.insert(0, "/opt/agent/agent/backend")
 
 def create_graph():
     os.environ.setdefault("VIBE_RUNTIME_DIR", str(Path.home() / "vibe-blog"))
+    # Upstream caps a call at LLM_MAX_TOKENS (default 8192). A reasoning model spent the whole
+    # budget on the research summary: finish_reason "length", truncated JSON, failed validation
+    # and no article. Upstream's own variable raises it; an explicit value in the environment wins.
+    os.environ.setdefault("LLM_MAX_TOKENS", "32000")
     from services.llm.service import init_llm_service
     from services.blog_generator.services.search_service import init_search_service
     from services.blog_generator.generator import BlogGenerator

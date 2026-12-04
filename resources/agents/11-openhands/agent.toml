@@ -53,4 +53,5 @@ tool_routes = []
 # Model credentials and exact routes use the shared runtime default.
 
 [otel]
-profile = "native-otlp"
+profile = "unconfigured"
+reason = "The pinned openhands-sdk enables Laminar whenever an OTLP endpoint variable is set and then calls lmnr.observe(rollout_entrypoint=...), an argument no lmnr release accepts (0.7.64 locked; none up to 0.9.4); every prompt failed with Internal error. Native spans are off; ACP and interceptor evidence remain."

@@ -40,11 +40,18 @@ class Tee:
     def flush(self):
         original.flush()
 sys.stdout = Tee()
+# The native CLI ends with exit status 1 when any test case fails. A failing QA case is
+# the result being reported, not an execution error: keep its status and the report
+# instead of dropping both (the transport then failed the turn with "Internal error").
+native_exit = 0
 try:
     asyncio.run(execute_gen_mode(config, workers=1))
+except SystemExit as stop:
+    native_exit = stop.code if isinstance(stop.code, int) else 1
 finally:
     sys.stdout = original
     server.shutdown()
     server.server_close()
 Path(sys.argv[2]).write_text(json.dumps({'native_mode': 'flash',
-    'target': 'http://127.0.0.1:8787', 'native_output': output.getvalue()}, ensure_ascii=False))
+    'target': 'http://127.0.0.1:8787', 'native_exit_status': native_exit,
+    'native_output': output.getvalue()}, ensure_ascii=False))
