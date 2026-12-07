@@ -4,7 +4,8 @@ import json
 from agentbench.observe.tool_links import link_tools
 from agentbench.trajectory.agent_otel import inference, operations
 from agentbench.trajectory.atif.export import build_export
-from agentbench.trajectory.content import gemini_cli_output
+from agentbench.trajectory.content import model_output
+from agentbench.trajectory.gemini_cli import client_output as gemini_cli_output
 from tests.atif_fixtures import event, lines
 from tests.test_atif_acp_otel import attempt, exported_span
 
@@ -108,3 +109,37 @@ def test_live_gemini_links_reject_wrong_names_and_colliding_parallel_ids():
     assert relation('one') == 'exact'
     assert relation('write__one') == 'unobserved'
     assert relation('one', 'read__one') == 'ambiguous'
+
+
+def test_only_gemini_replacement_assembles_parallel_name_fragments():
+    def part(index, name):
+        return {'index': index, 'id': f'call_{index}', 'function': {'name': name}}
+
+    payload = {'events': [
+        {'choices': [{'delta': {'tool_calls': [part(1, 'wr'), part(0, 're')]}}]},
+        {'choices': [{'delta': {'tool_calls': [part(0, 'ad'), part(1, 'ite')]}}]}]}
+    raw = copy.deepcopy(payload)
+    wire = model_output(payload)
+    data = {'agent_id': 'gemini-cli', 'mode': 'replace', 'payload': payload}
+    projected = gemini_cli_output(data, wire)
+    assert [(c['name'], c['id']) for c in projected['tool_calls']] == [
+        ('read', 'read__call_0'), ('write', 'write__call_1')]
+    assert [c['name'] for c in wire['tool_calls']] == ['ad', 'ite']
+    assert payload == raw
+    assert gemini_cli_output({**data, 'agent_id': 'other'}, wire) is None
+    assert gemini_cli_output({**data, 'mode': 'observe'}, wire) is None
+
+
+def test_gemini_collision_remains_ambiguous_after_pairing_with_native_span(tmp_path):
+    native = {'functionCall': {'id': 'read__one', 'name': 'read', 'args': {}}}
+    report = event('session_update', session_id='root-session', update={
+        'sessionUpdate': 'tool_call', 'toolCallId': 'read__one', 'status': 'completed', 'rawOutput': 'ok'})
+    attempt(tmp_path, [gemini_span({'role': 'model', 'parts': [native, native]})], sessions=[[report]])
+    calls = [{'id': cid, 'function': {'name': 'read', 'arguments': '{}'}} for cid in ('one', 'read__one')]
+    meta = {'agent_id': 'gemini-cli', 'mode': 'replace', 'call_id': 'wire'}
+    lines(tmp_path / 'logs/network.jsonl', [
+        event('llm_request', payload={}, **meta),
+        event('llm_response', payload={'choices': [{'message': {'tool_calls': calls}}]}, **meta)])
+    result, bundle = build_export(tmp_path)
+    assert [m['sources'] for m in bundle.models] == [['network', 'trace']]
+    assert any(issue['code'] == 'tool_ambiguous' for issue in result.validation['issues'])

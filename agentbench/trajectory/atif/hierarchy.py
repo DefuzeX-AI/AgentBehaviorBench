@@ -1,7 +1,7 @@
 """One evidence-based execution ownership resolver."""
 from copy import deepcopy
 from agentbench.observe.artifact_paths import SESSION_OUTPUT
-from agentbench.observe.tool_links import SCOPE_KEYS, compatible, resolve_tools
+from agentbench.observe.tool_links import SCOPE_KEYS, compatible, projected_links
 from .contracts import execution_key, ExecutionNode, ExecutionGraph, EvidenceIssue
 from .adapters import selected
 
@@ -183,7 +183,7 @@ def resolve_hierarchy(bundle, *, adapters=()):
         model_rows.append({**deepcopy(model), "execution_id": owners[model["id"]],
                            "emitted_tool_ids": [c["id"] for c in calls if c.get("id")]})
     tool_rows = [{**t, "execution_id": owners[t["id"]]} for t in bundle.tools]
-    relations = resolve_tools(model_rows, tool_rows, scope_keys=(*SCOPE_KEYS, "execution_id"))
+    relations = projected_links(model_rows, tool_rows, scope_keys=(*SCOPE_KEYS, "execution_id"))
     for mid, values in relations.items():
         for value in values:
             if value["status"] != "exact":

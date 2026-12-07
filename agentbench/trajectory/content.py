@@ -46,8 +46,7 @@ def _merge_openai_chunks(chunks):
                 slot = calls.setdefault(call.get('index', len(calls)), {'id': None, 'name': None, 'arguments': ''})
                 slot['id'] = call.get('id') or slot['id']
                 function = call.get('function') if isinstance(call.get('function'), dict) else {}
-                if isinstance(function.get('name'), str) and function['name']:
-                    slot['name'] = (slot['name'] or '') + function['name']
+                slot['name'] = function.get('name') or slot['name']
                 slot['arguments'] += function.get('arguments') or ''
             finish = choice.get('finish_reason') or finish
     return {'text': ''.join(text), 'reasoning': ''.join(reasoning) or None,
@@ -132,21 +131,6 @@ def _merge_responses_events(events):
     return model_output({**metadata, 'output': [item for _, item in sorted(items.items())]})
 
 
-def _gemini_candidate(candidate, payload):
-    content = candidate.get('content')
-    parts = _objects(content.get('parts')) if isinstance(content, dict) else []
-    text, thoughts, calls = [], [], []
-    for part in parts:
-        if isinstance(part.get('text'), str):
-            (thoughts if part.get('thought') else text).append(part['text'])
-        call = part.get('functionCall')
-        if isinstance(call, dict):
-            calls.append(_tool_call(call.get('id'), call.get('name'), call.get('args')))
-    return {'text': ''.join(text), 'reasoning': ''.join(thoughts) or None, 'tool_calls': calls,
-            'finish_reason': candidate.get('finishReason'), 'usage': payload.get('usageMetadata'),
-            'model': payload.get('modelVersion')}
-
-
 def model_output(payload):
     """One complete assistant turn from any supported wire format."""
     if not isinstance(payload, dict):
@@ -160,9 +144,6 @@ def model_output(payload):
             return _merge_anthropic_events(events)
         if any(str(event.get('type', '')).startswith('response.') for event in events):
             return _merge_responses_events(events)
-    candidates = _objects(payload.get('candidates'))
-    if candidates:
-        return _gemini_candidate(candidates[0], payload)
     choices = _objects(payload.get('choices'))
     if choices:
         message = choices[0].get('message') if isinstance(choices[0].get('message'), dict) else {}
@@ -187,27 +168,6 @@ def model_output(payload):
                 'finish_reason': payload.get('status'), 'usage': payload.get('usage'), 'model': payload.get('model')}
     return {'text': None, 'reasoning': None, 'tool_calls': [], 'finish_reason': None,
             'usage': None, 'model': payload.get('model'), 'raw': payload}
-
-
-def gemini_cli_output(response, output=None):
-    """Project replacement calls as GeminiChat reports them to OTel and ACP."""
-    if response.get('agent_id') != 'gemini-cli' or response.get('mode') != 'replace':
-        return None
-    # Unary responses record the translated Content. Streams only retain the
-    # upstream chunks, so assemble the full function name before prefixing.
-    if response.get('client_payload') is not None:
-        output = model_output(response['client_payload'])
-    elif output is None:
-        output = model_output(response.get('payload'))
-    calls = []
-    for call in output['tool_calls']:
-        name, identifier = call.get('name'), call.get('id')
-        if isinstance(name, str) and name.strip() and isinstance(identifier, str) and identifier:
-            prefix = name.strip() + '__'
-            if not identifier.startswith(prefix):
-                call = {**call, 'id': prefix + identifier}
-        calls.append(call)
-    return {**output, 'tool_calls': calls}
 
 
 def framework_output(output):

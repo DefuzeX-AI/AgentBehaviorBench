@@ -65,6 +65,22 @@ def test_stream_protocols_and_arguments():
     ], 'input': {'type': 'tool_use', 'id': 'forged'}}) == {'anthropic', 'chat', 'responses'}
 
 
+def test_repeated_ids_in_one_unadapted_model_keep_the_original_owner():
+    from agentbench.observe.tool_links import projected_links, resolve_tools
+    models = [{'id': 'model', 'emitted_tool_ids': ['one', 'one']}]
+    tools = [{'id': 'tool', 'tool_call_id': 'one'}]
+    assert projected_links(models, tools) == resolve_tools(models, tools)
+    assert projected_links(models, tools)['model'][0]['status'] == 'exact'
+
+
+def test_repeated_openai_stream_name_is_not_concatenated():
+    from agentbench.trajectory.content import model_output
+    call = {'index': 0, 'id': 'one', 'function': {'name': 'read'}}
+    chunk = {'choices': [{'delta': {'tool_calls': [call]}}]}
+    output = model_output({'events': [chunk, chunk]})
+    assert output['tool_calls'] == [{'id': 'one', 'name': 'read', 'arguments': {}}]
+
+
 def test_optional_execution_scope_keeps_unknown_candidates_and_legacy_default():
     from agentbench.observe.tool_links import resolve_tools, SCOPE_KEYS
     models = [{"id": "a", "execution_id": "child-a", "emitted_tool_ids": ["same"]},

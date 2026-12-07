@@ -24,7 +24,8 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
 from agentbench.observe.tool_links import compatible
-from agentbench.trajectory.content import gemini_cli_output, model_input, model_output
+from agentbench.trajectory import gemini_cli
+from agentbench.trajectory.content import model_input, model_output
 from agentbench.trajectory.sources import _data, wire_calls, wire_stream
 from ..contracts import stable_id
 from .base import references
@@ -78,7 +79,8 @@ def network_models(index):
         # between them repeat the response and are not cited one by one.
         cited = [wire["_request"], wire["_response"]] if answered else records
         output = model_output(response.get("payload") if answered else stream)
-        client = gemini_cli_output(response, output)
+        client = gemini_cli.client_output(response, output)
+        collisions = gemini_cli.tool_ids(client)["ambiguous_tool_ids"] if client is not None else []
         if client is None and response.get("client_payload") is not None:
             client = model_output(response["client_payload"])
         models.append({
@@ -94,6 +96,8 @@ def network_models(index):
             "status": "error" if wire.get("status") == "failed" else "complete" if answered else "incomplete",
             "timestamp": wire.get("timestamp"), "ended_at": wire.get("ended"), "evidence": references(cited),
             "sources": [NETWORK], "clock": clock(wire.get("timestamp"), NETWORK_LEAD)})
+        if collisions:
+            models[-1]["ambiguous_tool_ids"] = collisions
     return models
 
 
@@ -202,6 +206,8 @@ def merge(models, tools, network, native):
         paired.add(wire["id"])
         record["sources"] = [NETWORK, TRACE]
         record["call_id"] = record.get("call_id") or wire["call_id"]
+        if wire.get("ambiguous_tool_ids"):
+            record["ambiguous_tool_ids"] = wire["ambiguous_tool_ids"]
         record["evidence"] = [*record["evidence"], *wire["evidence"]]
     models.extend(wire for wire in network if wire["id"] not in paired)
     reports = acp_tool_reports(native)
