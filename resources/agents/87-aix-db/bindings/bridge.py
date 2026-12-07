@@ -26,6 +26,7 @@ class NativeBinding:
         return asyncio.run(self.ainvoke(value, config))
 
     async def ainvoke(self, value, config=None):
+        from langchain_core.runnables.config import set_config_context
         from model.db_connection_pool import get_db_pool
         from model.db_models import TAiModel
         from services.user_service import add_user, authenticate_user, generate_jwt_token
@@ -46,8 +47,12 @@ class NativeBinding:
         response = ResponseCollector()
         try:
             text = value.get("message", "") if isinstance(value, dict) else str(value)
-            await EnhancedCommonAgent().run_agent(text, response, session_id=uuid.uuid4().hex,
-                uuid_str=uuid.uuid4().hex, user_token=token)
+            # run_agent builds its own graph config. Its streaming task inherits ABB's callbacks here.
+            with set_config_context(config or {}) as ctx:
+                run = EnhancedCommonAgent().run_agent(
+                    text, response, session_id=uuid.uuid4().hex, uuid_str=uuid.uuid4().hex, user_token=token
+                )
+                await ctx.run(asyncio.create_task, run)
             errors = [e for e in response.events if isinstance(e.get("data"), dict)
                 and e["data"].get("messageType") == "error"]
             if errors:
