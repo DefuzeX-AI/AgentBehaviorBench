@@ -280,7 +280,8 @@ def test_registered_units_omit_redundant_model_defaults():
     provider_pins = {
         'minimax-code': 'minimax', 'claude-agent-acp': 'codex',
         'qwen-code': 'dashscope', 'openharness': 'deepseek', 'whale': 'deepseek',
-        'gemini-cli': 'gemini', 'openagents': 'openrouter'}
+        'openagents': 'openrouter'}
+    assert declarations.pop('gemini-cli')['source'] == 'replace'
     assert set(declarations) == metadata_only | set(provider_pins)
     assert {name: config['provider'] for name, config in declarations.items() if 'provider' in config} == provider_pins
     for name in metadata_only:

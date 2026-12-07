@@ -75,6 +75,19 @@ Shared ACP interception is controlled by one host-side constant:
 native forwarding. This is not an Agent manifest field or a per-Agent option.
 Explicit `model.source="native"` integrations retain observe mode in either case.
 
+Gemini CLI uses `[model] source = "replace"` without a provider pin. This explicit
+wire-protocol integration retains Gemini requests and tool declarations, while
+the interceptor translates them to the selected ABB target's Chat Completions API.
+It always uses replacement mode, independently of the shared ACP switch. The
+Agent receives a temporary `GEMINI_API_KEY` proxy token; do not supply a Google
+key in its runtime secret list. The real target key remains in the interceptor.
+Gemini function calls, tool results, streamed argument fragments, text/images,
+reasoning text and JSON output schemas are translated. Google-hosted tools,
+native thought signatures and safety policies that cannot cross providers are
+rejected explicitly. Target support for generation and reasoning options still
+depends on the selected service. Start a new run after changing this configuration;
+the runtime fingerprints rebuild the affected Agent and interceptor images.
+
 The runtime resolves the selected service on the host and passes the model, base
 URL and provider ID through internal `ABB_AGENT_MODEL_*` variables. In replace
 mode the launcher receives a fresh proxy token in `ABB_AGENT_MODEL_API_KEY`;

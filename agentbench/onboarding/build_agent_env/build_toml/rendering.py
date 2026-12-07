@@ -42,7 +42,7 @@ def render_manifest(facts, *, source, agent_id, options=None):
         "launch": {"argv": ["python", "-m", "agentbench.runtime.agentcontainer.worker"],
                    "workdir": "/opt/agent"}, "adapter": adapter,
     }
-    if facts["framework"] == "acp" and facts.get("model", {}).get("source") != "native":
+    if facts["framework"] == "acp" and facts.get("model", {}).get("source") not in ("native", "replace"):
         if facts["models"]:
             raise BuildError("Shared native models must not include fixed model credentials or routes")
         interception = {"trust_plugin": "pem-env", "credentials": [], "routes": [],
@@ -52,8 +52,10 @@ def render_manifest(facts, *, source, agent_id, options=None):
     if "model" in facts:
         manifest["model"] = deepcopy(facts["model"])
     from agentbench.adapter.factory import DEFAULT_ADAPTER_FACTORY
+    network_mode = ('replace' if facts.get('model', {}).get('source') == 'replace'
+                    else DEFAULT_ADAPTER_FACTORY.network_mode(facts['framework']))
     manifest["runtime"].update(runtime_environment(facts["env_keys"], facts["secret_env_keys"], interception,
-        network_mode=DEFAULT_ADAPTER_FACTORY.network_mode(facts['framework'])))
+        network_mode=network_mode))
     from agentbench.onboarding.discovery import discover_otel
     manifest["otel"] = ({"profile": options.otel_profile} if options.otel_profile
                         else discover_otel(adapter, source.directory, facts["framework"]))

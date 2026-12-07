@@ -4,7 +4,8 @@ from urllib.parse import urlsplit
 ENDPOINTS = frozenset(('/chat/completions', '/responses', '/messages',
                        '/messages/count_tokens', '/responses/input_tokens'))
 PROTOCOLS = frozenset(('openai-chat', 'openai-chat-thinking', 'openai-responses',
-                       'anthropic-messages', 'anthropic-count-tokens', 'openai-input-tokens'))
+                       'anthropic-messages', 'anthropic-count-tokens', 'openai-input-tokens',
+                       'gemini-content', 'gemini-grpc'))
 
 
 def validate(target):

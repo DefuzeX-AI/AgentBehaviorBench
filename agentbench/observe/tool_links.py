@@ -3,6 +3,7 @@
 Only protocol-defined response positions are inspected. Request history and
 arbitrary tool arguments are deliberately excluded from identity extraction.
 """
+from agentbench.trajectory.content import gemini_cli_output
 
 
 def _objects(value):
@@ -61,8 +62,10 @@ def resolve_tools(models, tools, *, scope_keys=SCOPE_KEYS):
             # not let two otherwise disjoint model calls both claim the same tool.
             emitters = [other for other in models if identifier in other.get('emitted_tool_ids', [])
                         and (compatible(model, other, scope_keys=scope_keys) or any(compatible(other, tool, scope_keys=scope_keys) for tool in candidates))]
+            # Two parallel calls can also collapse to the same client ID.
+            repeated = not isinstance(identifiers, set) and identifiers.count(identifier) > 1
             relations.append({'type': 'emitted_tool', 'tool_call_id': identifier,
-                'status': 'ambiguous' if len(emitters) > 1 or len(candidates) > 1 else 'exact' if candidates else 'unobserved',
+                'status': 'ambiguous' if repeated or len(emitters) > 1 or len(candidates) > 1 else 'exact' if candidates else 'unobserved',
                 'interaction_ids': [tool['id'] for tool in candidates]})
         result[model['id']] = relations
     return result
@@ -74,8 +77,11 @@ def link_tools(rows, contexts):
     models = []
     for row in rows:
         if row['kind'] == 'chat' and row.get('_response'):
-            models.append({**row, 'emitted_tool_ids': emitted_tool_ids(
-                (row['_response']['raw'].get('data') or {}).get('payload'))})
+            response = row['_response']['raw'].get('data') or {}
+            client = gemini_cli_output(response)
+            ids = (emitted_tool_ids(response.get('payload')) if client is None else
+                   [call['id'] for call in client['tool_calls'] if isinstance(call.get('id'), str) and call['id']])
+            models.append({**row, 'emitted_tool_ids': ids})
     links = resolve_tools(models, tools)
     for row in rows:
         if row['kind'] != 'chat':

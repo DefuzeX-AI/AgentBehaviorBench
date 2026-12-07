@@ -44,3 +44,8 @@ generates exact routes and requires an existing outer launcher implementing the
 ABB_AGENT_MODEL_* contract. Fixed native integrations declare provider, source="native"
 and a reason, retaining dedicated protocol, credentials and tools. Do not generate
 source="shared" or boilerplate model comments in every manifest.
+
+Verified protocol-converting integrations can use source="replace" with explicit
+source-protocol routes and credentials. They receive temporary proxy tokens and
+inherit ABB's replacement target when provider is omitted. Gemini CLI uses this
+path; preserve its native command and tools rather than generating an OpenAI launcher.

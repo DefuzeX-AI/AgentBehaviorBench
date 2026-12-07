@@ -159,3 +159,18 @@ def test_explicit_otel_profile_round_trips(source, facts):
     from agentbench.harness.otel.config import parse_config
     generated = render(source, facts, options=ManifestOptions(otel_profile="native-otlp"))
     assert parse_config(generated).profile == "native-otlp"
+
+
+def test_acp_explicit_wire_replacement_keeps_routes_not_real_key(source, facts, tmp_path):
+    facts.update(framework='acp', adapter={'command': ['node', 'gemini.js'], 'cwd': '/workspace',
+                 'input_key': None, 'permission_policy': 'allow_once', 'auth_method': 'gemini-api-key'},
+                 model={'source': 'replace'},
+                 models=[{'protocol': 'gemini-content', 'agent_env': 'GEMINI_API_KEY', 'endpoint': None}],
+                 secret_env_keys=['GEMINI_API_KEY'])
+    content = render_manifest(facts, source=source, agent_id='gemini-fixture')
+    value = tomllib.loads(content)
+    assert 'GEMINI_API_KEY' not in value['runtime'].get('secret_env_keys', [])
+    write(tmp_path, 'agent.toml', content)
+    config = InterceptionConfig.from_agent_dir(tmp_path)
+    assert config.mode == 'replace'
+    assert config.credentials[0].agent_env == 'GEMINI_API_KEY'

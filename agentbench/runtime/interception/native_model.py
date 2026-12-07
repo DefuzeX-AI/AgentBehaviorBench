@@ -24,8 +24,8 @@ def model_declaration(manifest):
     if 'provider' in declaration and (not isinstance(provider, str)
             or not re.fullmatch(r'[a-z][a-z0-9_-]*', provider)):
         raise InterceptionConfigurationError('model.provider must be a lowercase provider name')
-    if 'source' in declaration and declaration['source'] != 'native':
-        raise InterceptionConfigurationError('Omit model.source for default selection; only native integrations need source="native"')
+    if 'source' in declaration and declaration['source'] not in ('native', 'replace'):
+        raise InterceptionConfigurationError('Omit model.source for default selection; explicit wire integrations use source="native" or source="replace"')
     observed = manifest.get('framework') == 'acp'
     source = 'shared' if observed else 'replace'
     if 'llm_interception' not in manifest:
@@ -34,6 +34,10 @@ def model_declaration(manifest):
         if not observed or not provider:
             raise InterceptionConfigurationError('Native model integration requires ACP and an explicit model.provider')
         source = 'native'
+    elif declaration.get('source') == 'replace':
+        if 'llm_interception' not in manifest:
+            raise InterceptionConfigurationError('Replacement requires llm_interception')
+        source = 'replace'
     elif provider and source == 'direct':
         raise InterceptionConfigurationError('A model.provider pin requires a model integration')
     if 'reason' in declaration and (not isinstance(declaration['reason'], str) or not declaration['reason'].strip()):

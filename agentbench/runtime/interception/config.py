@@ -92,7 +92,9 @@ class InterceptionConfig:
         from agentbench.adapter.factory import DEFAULT_ADAPTER_FACTORY
         mode = DEFAULT_ADAPTER_FACTORY.network_mode(manifest.get('framework', 'langgraph'))
         shared_acp = (manifest.get('framework') == 'acp'
-                      and manifest.get('model', {}).get('source') != 'native')
+                      and manifest.get('model', {}).get('source') not in ('native', 'replace'))
+        if manifest.get('model', {}).get('source') == 'replace':
+            mode = 'replace'
         if shared_acp:
             from .policy import acp_model_mode
             mode = acp_model_mode()

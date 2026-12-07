@@ -54,3 +54,18 @@ An exact operation identifier can associate several independent evidence
 references with one action. For OpenClaw, an accepted spawn, a child tool result,
 and a completion notification have separate evidence requirements.
 [Agent trace collection](../harness/otel/README.md)
+
+Gemini CLI's `gemini-cli` instrumentation scope exports `llm_call` operations
+with native Gemini Content objects rather than standard GenAI message arrays.
+The reader maps unary Content and streamed Content fragments to model steps,
+preserving text, thoughts and function-call IDs. Its registered unit enables
+native OTLP/HTTP JSON export, traces and message content explicitly. Gemini's
+upstream truncation marker is not repaired into invented JSON; incomplete
+message exports remain evidence without claiming a complete inference step.
+
+For Gemini CLI replacement traffic, both live tool links and ATIF use the
+client's spelling of each call ID. GeminiChat prepends `<function name>__`
+once to the provider ID. ABB applies that rule to the translated unary
+candidate or assembled stream, leaving the original wire evidence intact.
+The merge still requires exact IDs and compatible scopes. Repeated IDs
+remain ambiguous. Unary text excludes thought parts when matching spans.

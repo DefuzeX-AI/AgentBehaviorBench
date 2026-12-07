@@ -18,7 +18,7 @@ type = "docker"
 execution = "oneshot"
 timeout_sec = 300
 env_keys = ["GEMINI_CLI_HOME", "GEMINI_TELEMETRY_ENABLED", "GEMINI_TELEMETRY_TRACES_ENABLED", "GEMINI_TELEMETRY_TARGET", "GEMINI_TELEMETRY_OUTFILE", "VERBOSE"]
-secret_env_keys = ["GEMINI_API_KEY"]
+secret_env_keys = []
 
 [build]
 context = "."
@@ -34,11 +34,11 @@ transport = "stdio"
 command = ["node", "bundle/gemini.js", "--acp"]
 cwd = "/workspace"
 permission_policy = "allow_once"
+auth_method = "gemini-api-key"
 
 [model]
-provider = "gemini"
-source = "native"
-reason = "This agent is the official command-line interface for the Google Gemini API."
+source = "replace"
+reason = "Preserve Gemini wire requests and tools while using the ABB replacement target."
 
 [llm_interception]
 trust_plugin = "pem-env"
@@ -57,3 +57,9 @@ methods = ["POST"]
 path_patterns = ["/v1beta/models/*:generateContent*", "/v1beta/models/*:streamGenerateContent*"]
 protocol_plugin = "gemini-content"
 credential = "gemini"
+
+[otel]
+profile = "native-otlp"
+protocol = "http/json"
+endpoint_env = "GEMINI_TELEMETRY_OTLP_ENDPOINT"
+enable_env = { GEMINI_TELEMETRY_ENABLED = "true", GEMINI_TELEMETRY_TRACES_ENABLED = "true", GEMINI_TELEMETRY_TARGET = "local", GEMINI_TELEMETRY_OTLP_PROTOCOL = "http", GEMINI_TELEMETRY_LOG_PROMPTS = "true", GEMINI_TELEMETRY_USE_COLLECTOR = "true", GEMINI_TELEMETRY_USE_CLI_AUTH = "false" }

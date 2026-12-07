@@ -24,7 +24,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
 from agentbench.observe.tool_links import compatible
-from agentbench.trajectory.content import model_input, model_output
+from agentbench.trajectory.content import gemini_cli_output, model_input, model_output
 from agentbench.trajectory.sources import _data, wire_calls, wire_stream
 from ..contracts import stable_id
 from .base import references
@@ -77,6 +77,10 @@ def network_models(index):
         # An answered call is its request and its response; the stream frames
         # between them repeat the response and are not cited one by one.
         cited = [wire["_request"], wire["_response"]] if answered else records
+        output = model_output(response.get("payload") if answered else stream)
+        client = gemini_cli_output(response, output)
+        if client is None and response.get("client_payload") is not None:
+            client = model_output(response["client_payload"])
         models.append({
             "run_id": wire.get("run_id"), "case_id": wire.get("case_id"), "attempt_id": wire.get("attempt_id"),
             # The wire names no Input, invocation or session of its own.
@@ -84,8 +88,7 @@ def network_models(index):
             "identity_conflicts": wire.get("identity_conflicts"),
             "id": wire["id"], "kind": "model", "source": "wire", "call_id": wire.get("call_id"), "span": None,
             "input": model_input(request.get("payload")),
-            "output": model_output(response.get("payload") if answered else stream),
-            "client_output": model_output(response["client_payload"]) if response.get("client_payload") is not None else None,
+            "output": output, "client_output": client,
             "framework_output": None, "raw_request": _parsed(request), "raw_response": _parsed(response),
             "stream": deepcopy(stream), "error": None,
             "status": "error" if wire.get("status") == "failed" else "complete" if answered else "incomplete",

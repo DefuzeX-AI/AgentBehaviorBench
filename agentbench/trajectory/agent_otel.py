@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 import json
 from agentbench.harness.otel.evidence import display_span
 from agentbench.observe.tool_links import SCOPE_KEYS, compatible
+from .gemini_otel import attributes as gemini_attributes
 
 
 def rows(api):
@@ -31,7 +32,8 @@ def operations(records):
         if key in seen:
             continue
         seen.add(key)
-        attrs = data["attributes"]
+        attrs = gemini_attributes(data["scope"], data["attributes"])
+        data = {**data, "attributes": attrs}
         op = attrs.get("gen_ai.operation.name", "")
         typ = attrs.get("openinference.span.kind")
         kind = ("tool" if op == "execute_tool" or typ == "TOOL" else

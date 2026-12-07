@@ -46,29 +46,29 @@ def _content(parts):
 
 
 def request_to_chat(payload, *, streaming):
-    allowed = {"contents", "systemInstruction", "generationConfig", "model", "tools", "safetySettings"}
-    if set(payload) - allowed or payload.get("tools") or payload.get("safetySettings"):
-        raise ValueError("Unsupported Gemini tools, safety settings or request fields")
+    allowed = {"contents", "systemInstruction", "generationConfig", "model", "tools", "toolConfig", "safetySettings"}
+    if set(payload) - allowed or payload.get("safetySettings"):
+        raise ValueError("Unsupported Gemini safety settings or request fields")
     messages = []
     system = payload.get("systemInstruction")
     if system:
         if set(system) - {"parts", "role"}:
             raise ValueError("Unsupported systemInstruction fields")
         messages.append({"role": "system", "content": _text(system["parts"])})
-    for content in payload.get("contents", []):
-        if set(content) - {"parts", "role"} or content.get("role", "user") not in {"user", "model"}:
-            raise ValueError("Unsupported Gemini content role or fields")
-        messages.append({"role": "assistant" if content.get("role") == "model" else "user",
-                         "content": _content(content["parts"])})
+    from .functions import history, declarations
+    messages.extend(history(payload.get('contents', []), _content))
     if not messages:
         raise ValueError("Gemini contents are required")
     result = {"messages": messages, "stream": streaming}
+    result.update(declarations(payload))
     if streaming:
         result["stream_options"] = {"include_usage": True}
     mapping = {"temperature": "temperature", "topP": "top_p", "maxOutputTokens": "max_tokens",
                "stopSequences": "stop", "candidateCount": "n", "presencePenalty": "presence_penalty",
-               "frequencyPenalty": "frequency_penalty", "seed": "seed"}
-    config = payload.get("generationConfig", {})
+               "frequencyPenalty": "frequency_penalty", "seed": "seed", "topK": "top_k"}
+    from .generation import generation_options
+    config, options = generation_options(payload.get("generationConfig", {}))
+    result.update(options)
     if set(config) - mapping.keys():
         raise ValueError(f"Unsupported Gemini generation parameters: {sorted(set(config) - mapping.keys())}")
     if config.get("candidateCount", 1) != 1:
@@ -88,16 +88,24 @@ def response_from_chat(payload, *, status=200):
     candidates = []
     if "choices" not in payload and not payload.get("usage"):
         raise ValueError("Upstream response has no choices or usage")
-    reasons = {"stop": "STOP", "length": "MAX_TOKENS", "content_filter": "SAFETY"}
+    reasons = {"stop": "STOP", "length": "MAX_TOKENS", "content_filter": "SAFETY", "tool_calls": "STOP"}
     for choice in payload.get("choices", []):
         message = choice.get("message", choice.get("delta", {}))
-        if message.get("tool_calls") or message.get("function_call"):
-            raise ValueError("Gemini bridge does not support upstream tool calls")
+        if message.get("function_call"):
+            raise ValueError("Legacy upstream function_call is unsupported")
         text = message.get("content") or ""
         if not isinstance(text, str):
             raise ValueError("Upstream content must be text")
+        from .functions import call_part
+        parts = [{"text": text}] if text else []
+        reasoning = message.get('reasoning_content', message.get('reasoning'))
+        if reasoning:
+            if not isinstance(reasoning, str):
+                raise ValueError('Upstream reasoning must be text')
+            parts.insert(0, {'text': reasoning, 'thought': True})
+        parts.extend(call_part(call) for call in message.get('tool_calls', []))
         candidate = {"index": choice.get("index", 0),
-                     "content": {"role": "model", "parts": [{"text": text}]}}
+                     "content": {"role": "model", "parts": parts}}
         reason = choice.get("finish_reason")
         if reason:
             if reason not in reasons:
@@ -186,10 +194,13 @@ class GeminiWireStream:
         self.wire = wire
         self.parser = SSEDecoder()
         self.first = True
+        self.calls = {}
 
     def feed(self, chunk):
         output = bytearray()
         for event in self.parser.feed(chunk):
+            from .functions import merge_stream_calls
+            event = merge_stream_calls(event, self.calls)
             payload = response_from_chat(event)
             if self.wire.grpc:
                 from .grpc import pack_response
@@ -199,6 +210,8 @@ class GeminiWireStream:
             else:
                 output.extend((b"[" if self.first else b",") + json_bytes(payload))
             self.first = False
+        if not chunk and any(self.calls.values()):
+            raise ValueError('Incomplete upstream function call stream')
         if not chunk and not self.wire.grpc and not self.wire.sse:
             output.extend(b"[]" if self.first else b"]")
         return bytes(output)
