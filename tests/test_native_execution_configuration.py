@@ -174,8 +174,7 @@ def test_lambchat_preserves_explicit_limit_and_native_default(monkeypatch,config
     mod=load('36-lambchat');seen=[]
     async def invoke(value,config=None):seen.append(config);return {'output':'done'}
     native=SimpleNamespace(_initialized=True,recursion_limit=492,_graph=SimpleNamespace(ainvoke=invoke))
-    graph=mod._LambChatQuickAgent.__new__(mod._LambChatQuickAgent)
-    graph._thread=0
+    graph=mod.create_graph()
     monkeypatch.setattr(graph,'_ensure_agent',lambda:native)
     monkeypatch.setattr(mod,'_model_config',lambda:{})
     supplied=config if override else {'configurable':{'thread_id':'native-thread'}}
@@ -184,6 +183,95 @@ def test_lambchat_preserves_explicit_limit_and_native_default(monkeypatch,config
     assert seen[0]['configurable']['thread_id']==supplied['configurable']['thread_id']
     if override:assert seen[0]['callbacks'] is supplied['callbacks']
     assert 'agent_options' not in supplied['configurable']
+
+
+def test_lambchat_follows_only_native_search_handoffs(monkeypatch):
+    mod = load('36-lambchat')
+    graph = mod.create_graph()
+    monkeypatch.setattr(mod, '_model_config', lambda: {})
+    handoff = {'agent_id': 'search', 'message_id': 'handoff-user:1'}
+    replies = iter([
+        {'output': 'direct'},
+        {'agent_handoff': handoff},
+        {'output': 'direct again'},
+        {'agent_handoff': {'agent_id': 'team', 'message_id': 'other'}},
+    ])
+    calls = []
+
+    async def quick(state, config):
+        assert config['configurable']['allow_search_handoff'] is True
+        calls.append(('quick', state['session_id']))
+        return next(replies)
+
+    async def search(state, config, transfer):
+        assert transfer == handoff
+        assert state['input'] == 'second'
+        calls.append(('search', config['configurable']['thread_id']))
+        return {'output': 'tool result'}
+
+    graph._agent = SimpleNamespace(_initialized=True, recursion_limit=492,
+                                   _graph=SimpleNamespace(ainvoke=quick))
+    monkeypatch.setattr(graph, '_run_search', search)
+    assert graph.invoke('first')['output'] == 'direct'
+    assert graph.invoke('second')['output'] == 'tool result'
+    assert graph.invoke('third')['output'] == 'direct again'
+    with pytest.raises(ValueError, match='Invalid LambChat handoff'):
+        graph.invoke('fourth')
+    assert [agent for agent, _ in calls] == ['quick', 'quick', 'search', 'quick', 'quick']
+    assert len({thread for _, thread in calls}) == 1
+
+
+def test_lambchat_preserves_search_guards_and_worker_observers(monkeypatch):
+    import asyncio
+    from contextlib import asynccontextmanager
+    from contextvars import ContextVar
+
+    mod = load('36-lambchat')
+    parent = {'configurable': {'thread_id': 'parent'}}
+    context = ContextVar('child', default=parent)
+    guard, observer = object(), object()
+
+    @asynccontextmanager
+    async def isolated(*, presenter):
+        token = context.set({'callbacks': [guard]})
+        try:
+            yield
+        finally:
+            assert context.get() == {'callbacks': [guard]}
+            context.reset(token)
+
+    modules(monkeypatch, **{
+        'langchain_core.runnables.config': dict(var_child_runnable_config=context),
+        'src.agents.core.node_utils': dict(isolated_nested_graph_run=isolated),
+    })
+
+    async def run():
+        metadata = {'abb_invocation_id': 'turn-2'}
+        presenter = SimpleNamespace(abb_callbacks=[observer], abb_metadata=metadata)
+        async with mod._observed_search(presenter=presenter):
+            assert context.get() == {'callbacks': [guard, observer], 'metadata': metadata}
+        assert context.get() is parent
+
+    asyncio.run(run())
+
+
+def test_lambchat_requires_a_completed_answer_to_this_handoff():
+    output = load('36-lambchat')._search_output
+    human = SimpleNamespace(type='human', id='current', additional_kwargs={})
+    evidence = SimpleNamespace(type='human', id='snapshot',
+                               additional_kwargs={'lambchat_evidence_snapshot': True})
+    answer = SimpleNamespace(type='ai', text='done', tool_calls=[])
+    pending = SimpleNamespace(type='ai', text='checking', tool_calls=[{'name': 'eval'}])
+    handoff = {'message_id': 'current'}
+    assert output([human, answer], handoff, False) == 'done'
+    assert output([human, evidence, answer], handoff, False) == 'done'
+    for messages in ([], [human], [human, pending], [human, answer,
+                     SimpleNamespace(type='human', id='other', additional_kwargs={}), answer]):
+        with pytest.raises(RuntimeError):
+            output(messages, handoff, False)
+    with pytest.raises(RuntimeError):
+        output([human, answer], handoff, True)
+
 
 @pytest.mark.parametrize('override',[False,True])
 def test_rag_reads_native_configuration(monkeypatch,config,override):

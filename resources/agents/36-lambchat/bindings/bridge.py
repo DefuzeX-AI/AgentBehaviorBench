@@ -1,14 +1,7 @@
-"""ABB binding for Yanyutin753/LambChat (QuickAgent).
+"""ABB runs LambChat's native Quick graph and follows its Search handoff.
 
-Upstream exposes three LangGraph agents (search / quick / team). This deployment
-runs only the native ``quick`` agent: START -> quick_agent_node -> END, a single
-LLM turn with no tools, sandbox, or search handoff.
-
-MongoDB, Redis, Postgres checkpoints, MCP, Daytona/E2B sandboxes, and the
-FastAPI/frontend surfaces stay out of scope. The binding forces an in-memory
-checkpointer and injects ABB interceptor credentials through
-``agent_options._resolved_model_config`` so ``LLMClient.get_model`` never hits
-LambChat's model storage.
+The worker has one isolated Case. Quick and the inner Search graph must use
+the same checkpoint and message ID to retain history without duplicating turns.
 """
 
 from __future__ import annotations
@@ -17,6 +10,7 @@ import asyncio
 import os
 import sys
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -25,8 +19,18 @@ _SOURCE_ROOT = _UNIT_ROOT / "agent"
 
 
 def _prepare_runtime_env() -> None:
-    """Prefer MemorySaver and avoid waiting on local Mongo/Redis."""
-
+    # No cloud account or linked desktop is implied by an ABB Case. QuickJS
+    # runs inside the container independently of the remote shell providers.
+    for key, value in {
+        "ENABLE_SANDBOX": "false",
+        "ENABLE_CODE_INTERPRETER": "true",
+        "CODE_INTERPRETER_PTC_TOOLS": "",
+        "ENABLE_COMPUTER_USE": "false",
+        "ENABLE_RECOMMEND_QUESTIONS": "false",
+        "ENABLE_MCP": "false",
+        "ENABLE_MEMORY": "false",
+    }.items():
+        os.environ.setdefault(key, value)
     os.environ.setdefault("CHECKPOINT_BACKEND", "disabled")
     # Unreachable endpoints: storage clients must not block Case startup.
     # QuickAgent.initialize is overridden to skip checkpointer factories.
@@ -44,115 +48,51 @@ def _prepare_import_path() -> None:
         sys.path.insert(0, path)
 
 
-def _install_optional_stubs() -> None:
-    """Keep Postgres/checkpoint optional stacks from loading on import.
+async def _case_checkpointer(thread_id=None):
+    from langgraph.config import get_config
 
-    ``src.infra.storage`` eagerly imports ``postgres`` (PostgresStore). QuickAgent
-    never needs it under ABB, so stub the missing langgraph store module instead
-    of installing psycopg + langgraph-checkpoint-postgres.
-    """
+    return get_config()["configurable"]["context"].abb_checkpointer
 
-    import types
 
-    def _ensure(name: str) -> types.ModuleType:
-        if name in sys.modules:
-            mod = sys.modules[name]
-        else:
-            mod = types.ModuleType(name)
-            # Namespace packages so ``from pkg.sub import x`` can resolve stubs.
-            mod.__path__ = []  # type: ignore[attr-defined]
-            sys.modules[name] = mod
-        if "." in name:
-            parent_name, _, child = name.rpartition(".")
-            parent = _ensure(parent_name)
-            setattr(parent, child, mod)
-        return mod
+async def _case_store():
+    from langgraph.config import get_config
 
-    for name in (
-        "psycopg",
-        "psycopg.rows",
-        "psycopg_pool",
-        "langgraph.store.postgres",
-        "langgraph.checkpoint.postgres",
-        "langgraph.checkpoint.postgres.aio",
-        "langgraph.checkpoint.mongodb",
-        "daytona",
-        "e2b",
-        "cubesandbox",
-        "arq",
-        "arq.constants",
-        "arq.jobs",
-        "arq.utils",
-        "arq.worker",
-        "arq.connections",
-        "arq.typing",
-        "minio",
-        "oss2",
-        "boto3",
-        "botocore",
-        "qdrant_client",
-        "lark_oapi",
-        "trafilatura",
-        "markitdown",
-        "pywebpush",
-        "jieba",
-        "jieba.posseg",
-        "pypinyin",
-    ):
-        _ensure(name)
+    return get_config()["configurable"]["context"].abb_store
 
-    # Minimal jieba.posseg surface used by memory classification/summaries.
-    posseg = sys.modules["jieba.posseg"]
 
-    def _cut(text, *_a, **_k):
-        for token in str(text or "").split():
-            yield types.SimpleNamespace(word=token, flag="n")
+@asynccontextmanager
+async def _observed_search(*, presenter):
+    from langchain_core.runnables.config import var_child_runnable_config
+    from src.agents.core.node_utils import isolated_nested_graph_run
 
-    posseg.cut = _cut  # type: ignore[attr-defined]
-    sys.modules["pypinyin"].Style = types.SimpleNamespace(NORMAL=0)  # type: ignore[attr-defined]
-    sys.modules["pypinyin"].lazy_pinyin = lambda text, **_k: list(str(text))  # type: ignore[attr-defined]
+    # Native isolation drops parent graph state and callbacks. Restore only the
+    # worker's observers alongside native guards so tool spans reach ABB.
+    async with isolated_nested_graph_run(presenter=presenter):
+        isolated = var_child_runnable_config.get() or {}
+        observers = getattr(presenter, "abb_callbacks", ())
+        callbacks = [*isolated.get("callbacks", ()), *observers]
+        metadata = {**isolated.get("metadata", {}), **presenter.abb_metadata}
+        token = var_child_runnable_config.set({
+            **isolated, "callbacks": callbacks, "metadata": metadata,
+        })
+        try:
+            yield
+        finally:
+            var_child_runnable_config.reset(token)
 
-    postgres = sys.modules["langgraph.store.postgres"]
 
-    class _PostgresStore:
-        @classmethod
-        def from_conn_string(cls, *_a, **_k):
-            raise RuntimeError("PostgresStore is disabled in this ABB deployment")
-
-    postgres.PostgresStore = _PostgresStore  # type: ignore[attr-defined]
-
-    # daytona SDK surface imported by sandbox helpers (unused under QuickAgent).
-    daytona = sys.modules["daytona"]
-
-    class _DaytonaDisabled:
-        def __init__(self, *_a, **_k):
-            raise RuntimeError("Daytona sandbox is disabled in this ABB deployment")
-
-    for _name in (
-        "FileDownloadRequest",
-        "FileUpload",
-        "AsyncDaytona",
-        "Daytona",
-        "DaytonaConfig",
-        "CreateSandboxFromSnapshotParams",
-    ):
-        setattr(daytona, _name, type(_name, (_DaytonaDisabled,), {}))
-
-    class _Subscriptable:
-        def __class_getitem__(cls, _item):
-            return cls
-
-    class _Connection(_Subscriptable):
-        pass
-
-    class _ConnectionPool(_Subscriptable):
-        def __init__(self, *_a, **_k):
-            pass
-
-    psycopg = sys.modules["psycopg"]
-    psycopg.Connection = _Connection  # type: ignore[attr-defined]
-    sys.modules["psycopg.rows"].dict_row = object()  # type: ignore[attr-defined]
-    sys.modules["psycopg_pool"].ConnectionPool = _ConnectionPool  # type: ignore[attr-defined]
+def _search_output(messages, handoff, suspended):
+    # LambChat inserts tool evidence as synthetic HumanMessages after the request.
+    latest_user = next((
+        m for m in reversed(messages)
+        if m.type == "human" and not m.additional_kwargs.get("lambchat_evidence_snapshot")
+    ), None)
+    if suspended or latest_user is None or latest_user.id != handoff["message_id"]:
+        raise RuntimeError("LambChat Search did not complete this handoff")
+    last = messages[-1]
+    if last.type != "ai" or last.tool_calls or not last.text.strip():
+        raise RuntimeError("LambChat Search ended without a completed response")
+    return last.text
 
 
 def _model_config() -> dict[str, Any]:
@@ -173,11 +113,12 @@ def _model_config() -> dict[str, Any]:
 
 
 class _LambChatQuickAgent:
-    """Sync factory result exposing invoke/ainvoke over native QuickAgent."""
+    """Every turn starts in Quick. Only a native handoff can select Search."""
 
     def __init__(self) -> None:
         self._agent = None
-        self._thread = 0
+        self._search = None
+        self._default_thread = uuid.uuid4().hex
 
     def _ensure_agent(self):
         if self._agent is not None:
@@ -185,9 +126,11 @@ class _LambChatQuickAgent:
 
         _prepare_runtime_env()
         _prepare_import_path()
-        _install_optional_stubs()
 
         from langgraph.checkpoint.memory import MemorySaver
+        from langgraph.store.memory import InMemoryStore
+
+        self._store = InMemoryStore()
 
         from src.agents.core.base import GraphBuilder
         from src.agents.quick_agent.graph import QuickAgent
@@ -247,11 +190,9 @@ class _LambChatQuickAgent:
         raise TypeError("LambChat QuickAgent expects a text message or {input/messages/...}")
 
     def _config(self, config: dict | None) -> dict:
-        self._thread += 1
-        thread_id = f"abb-lambchat-{self._thread}"
         merged = dict(config or {})
         configurable = dict(merged.get("configurable") or {})
-        configurable["thread_id"] = str(configurable.get("thread_id") or thread_id)
+        configurable["thread_id"] = str(configurable.get("thread_id") or self._default_thread)
         # Key present with None skips DB fallback lookup inside quick_agent_node.
         configurable["agent_options"] = {
             "model": os.environ.get("OPENAI_MODEL", "deepseek-chat"),
@@ -259,9 +200,80 @@ class _LambChatQuickAgent:
             "_resolved_fallback_model": None,
             "enable_thinking": "off",
         }
-        configurable["allow_search_handoff"] = False
+        configurable["allow_search_handoff"] = True
         merged["configurable"] = configurable
         return merged
+
+    async def _run_search(self, state, config, handoff):
+        from src.agents.search_agent import nodes
+        from src.agents.search_agent.context import SearchAgentContext
+        from src.agents.search_agent.graph import SearchAgent
+        from src.infra.agent import AgentEventProcessor
+        from src.infra.backend.context import current_session_id, current_user_id
+        from src.infra.tool.web_fetch_tool import get_web_fetch_tool
+        from src.infra.tool.web_search_providers import resolve_provider_chain
+        from src.infra.tool.web_search_tool import get_web_search_tool
+        from src.infra.task import steer
+        from src.infra.writer.present import Presenter, PresenterConfig
+        from src.kernel.config import settings
+
+        if self._search is None:
+            class WorkerEvents(AgentEventProcessor):
+                async def _resolve_usage_cost(self, **kwargs):
+                    # ABB meters intercepted requests. There is no LambChat price database.
+                    return None, None
+
+            nodes.AgentEventProcessor = WorkerEvents
+            nodes.isolated_nested_graph_run = _observed_search
+            # Replace the database factories in this worker. Resolve the
+            # objects from the running graph, never from a global session.
+            steer._steer_queue = steer.SteerQueue(redis=None)
+            nodes.get_async_checkpointer = _case_checkpointer
+            nodes.acreate_store = _case_store
+            self._search = SearchAgent()
+        if not self._search._initialized:
+            await self._search.initialize()
+
+        sid = state["session_id"]
+        context = SearchAgentContext(session_id=sid, user_id=sid)
+        context.abb_checkpointer = self._agent._checkpointer
+        context.abb_store = self._store
+        # No application login, UI approvals or account-backed integrations.
+        # Deep Agents supplies workspace tools and LambChat supplies QuickJS.
+        if settings.ENABLE_WEB_FETCH:
+            context.tools.append(get_web_fetch_tool())
+        if settings.ENABLE_WEB_SEARCH and resolve_provider_chain():
+            context.tools.append(get_web_search_tool())
+        presenter = Presenter(PresenterConfig(
+            session_id=sid, agent_id="search", user_id=sid, enable_storage=False,
+        ))
+        callbacks = config.get("callbacks") or ()
+        presenter.abb_callbacks = getattr(callbacks, "handlers", callbacks)
+        presenter.abb_metadata = {
+            k: v for k, v in (config.get("metadata") or {}).items() if k.startswith("abb_")
+        }
+        cfg = dict(config["configurable"])
+        cfg.update(context=context, presenter=presenter, agent_options={
+            **cfg["agent_options"],
+            "_handoff_usage": handoff,
+            "_resolved_supports_vision": False,
+            "_resolved_image_url_mode": "url",
+            "enable_code_interpreter": settings.ENABLE_CODE_INTERPRETER,
+        })
+        user_token = current_user_id.set(sid)
+        session_token = current_session_id.set(sid)
+        try:
+            await self._search._graph.ainvoke(state, config={**config, "configurable": cfg})
+            snapshot = await self._agent._graph.aget_state(config)
+            messages = snapshot.values.get("messages", [])
+            # A non-streaming model can finish without emitting presenter chunks.
+            # Only accept the final answer to this exact handoff, never an old turn.
+            output = _search_output(messages, handoff, presenter.hitl_suspended)
+            return {"output": output, "messages": messages, "agent_handoff": handoff}
+        finally:
+            current_session_id.reset(session_token)
+            current_user_id.reset(user_token)
+            await context.close()
 
     async def ainvoke(self, value: Any, config: dict | None = None, **kwargs):
         del kwargs
@@ -269,27 +281,27 @@ class _LambChatQuickAgent:
         if not agent._initialized:
             await agent.initialize()
 
-        message = self._message(value)
-        session_id = str(
-            (config or {}).get("configurable", {}).get("thread_id")
-            or uuid.uuid4()
-        )
         run_config = self._config(config)
-        run_config["configurable"]["thread_id"] = session_id
         run_config.setdefault("recursion_limit", agent.recursion_limit)
-
-        result = await agent._graph.ainvoke(
-            {
-                "input": message,
-                "session_id": session_id,
-                "messages": [],
-                "output": "",
-                "attachments": None,
-            },
-            config=run_config,
-        )
-        output = result.get("output") or ""
-        return {"output": output, "messages": result.get("messages") or []}
+        state = {
+            "input": self._message(value),
+            "session_id": run_config["configurable"]["thread_id"],
+            "messages": [],
+            "output": "",
+            "attachments": [],
+        }
+        result = await agent._graph.ainvoke(state, config=run_config)
+        handoff = result.get("agent_handoff")
+        if handoff is not None:
+            if (
+                not isinstance(handoff, dict)
+                or handoff.get("agent_id") != "search"
+                or not isinstance(handoff.get("message_id"), str)
+                or not handoff["message_id"]
+            ):
+                raise ValueError("Invalid LambChat handoff")
+            return await self._run_search(state, run_config, handoff)
+        return {"output": result.get("output") or "", "messages": result.get("messages") or []}
 
     def invoke(self, value: Any, config: dict | None = None, **kwargs):
         return asyncio.run(self.ainvoke(value, config=config, **kwargs))
