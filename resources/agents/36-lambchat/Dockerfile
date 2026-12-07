@@ -1,11 +1,6 @@
 FROM python:3.12-slim
 
-# Package index override for the dependency layer. Default matches other ABB
-# China-region units (tencent mirror); override with --build-arg when needed.
-# Prefer Tsinghua mirror (tencent timed out; plain PyPI was too slow for the
-# 30-minute ABB Docker build budget on this host).
-ARG ABB_PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
-
+ARG ABB_PIP_INDEX_URL=https://pypi.org/simple
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/opt/abb-runtime:/opt/agent/agent \
@@ -16,15 +11,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /opt/agent
 
-# QuickAgent-only dependency set. Full upstream uv.lock pulls Daytona/E2B,
-# Mongo/Postgres checkpoints, webpush, OCR, etc. - out of scope for ABB.
-RUN apt-get update && apt-get install -y --no-install-recommends curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --uid 10001 agent
-
-COPY requirements-abb.txt /tmp/requirements-abb.txt
-RUN python -m pip install --no-cache-dir -r /tmp/requirements-abb.txt \
-    && rm /tmp/requirements-abb.txt
+# Install the pinned upstream runtime, including SearchAgent and its sandbox SDKs.
+RUN useradd --create-home --uid 10001 agent
+COPY agent/pyproject.toml agent/uv.lock ./agent/
+RUN python -m pip install --no-cache-dir 'uv==0.13.13' \
+    && cd agent \
+    && uv export --frozen --no-dev --no-emit-project -o /tmp/lambchat.txt \
+         > /dev/null \
+    && uv pip install --system --no-cache --index-url "$ABB_PIP_INDEX_URL" -r /tmp/lambchat.txt \
+    && rm /tmp/lambchat.txt
 
 COPY .abb-runtime/ /opt/abb-runtime/
 COPY agent/src ./agent/src/
