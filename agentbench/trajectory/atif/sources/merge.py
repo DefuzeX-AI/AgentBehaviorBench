@@ -67,7 +67,7 @@ def _parsed(data):
     return deepcopy({key: value for key, value in data.items() if key not in ("raw_body", "source_raw_body", "source_payload")})
 
 
-def network_models(index):
+def network_models(index, *, lead=NETWORK_LEAD):
     """Every model call the interceptor recorded, in the shape of a model record."""
     models = []
     for wire in wire_calls(index):
@@ -95,7 +95,7 @@ def network_models(index):
             "stream": deepcopy(stream), "error": None,
             "status": "error" if wire.get("status") == "failed" else "complete" if answered else "incomplete",
             "timestamp": wire.get("timestamp"), "ended_at": wire.get("ended"), "evidence": references(cited),
-            "sources": [NETWORK], "clock": clock(wire.get("timestamp"), NETWORK_LEAD)})
+            "sources": [NETWORK], "clock": clock(wire.get("timestamp"), lead)})
         if collisions:
             models[-1]["ambiguous_tool_ids"] = collisions
     return models

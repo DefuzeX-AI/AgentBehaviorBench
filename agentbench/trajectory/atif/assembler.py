@@ -191,6 +191,8 @@ def assemble_atif(bundle, graph, provenance):
             extra["raw_records"] = bundle.raw_records
             extra["auxiliary_artifacts"] = bundle.auxiliary_artifacts
             extra["delegation_facts"] = graph.delegation_facts
+            if bundle.coverage:
+                extra["coverage"] = bundle.coverage
         doc = Trajectory(schema_version=SCHEMA_VERSION, trajectory_id=nid, session_id=bundle.run["run_id"],
             agent=Agent(name=node.name, version=revision if nid == graph.root_id else "unknown"),
             steps=steps, subagent_trajectories=children or None, extra={"abb": extra})

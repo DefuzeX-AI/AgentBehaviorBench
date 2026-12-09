@@ -15,7 +15,7 @@ from agentbench.observe.view_api import RunViewAPI
 from agentbench.trajectory.agent_otel import content, correlate, operations
 from .contracts import EvidenceBundle, EvidenceIssue, stable_id
 from .provenance import snapshot, ensure_unchanged
-from .sources import declared, select
+from .sources import AcpWireSource, declared, select
 from .sources.base import _scope, references
 
 
@@ -139,6 +139,8 @@ def read_evidence(directory, *, allow_incomplete=False, include_network=True, ru
                             target, list(raw_records.values()), auxiliary)
     bundle.unassigned_agent_spans = agent_spans
     bundle.source, bundle.reply_steps, bundle.exported_steps = source.name, source.reply_steps, source.exported_steps
+    if isinstance(source, AcpWireSource):
+        source.validate(bundle)
     ensure_unchanged(bundle)
     return bundle
 

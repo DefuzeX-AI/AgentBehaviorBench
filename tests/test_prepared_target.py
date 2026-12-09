@@ -13,6 +13,19 @@ def registration(root):
     return AgentRegistration('test', root, True, 'ready', 'langgraph', 'test')
 
 
+def test_claurst_pinned_release_keeps_both_architectures(tmp_path):
+    from tests.registered_agents import registrations
+    reg = next(agent for agent in registrations() if agent.agent_id == 'claurst')
+    revision = tomllib.loads((reg.path / 'agent.toml').read_text())['source']['revision']
+    target = prepare_target(reg, revision, cache_dir=tmp_path / 'prepared')
+    target.validate()
+    for name, arch in [('distribution.json', 'x86_64'), ('distribution-arm64.json', 'aarch64')]:
+        release = json.loads((target.registration.path / 'agent' / name).read_text())
+        assert release['commit'] == revision
+        assert release['platform'] == arch + '-unknown-linux-gnu'
+        assert release['url'].endswith(f'/claurst-linux-{arch}.tar.gz')
+
+
 def test_two_commits_have_isolated_sources_and_reuse_verified_cache(unit, tmp_path):
     root, first, fetched = unit
     second = git(tmp_path / 'upstream', 'rev-parse', 'HEAD')

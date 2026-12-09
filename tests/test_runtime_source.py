@@ -60,6 +60,31 @@ def prepare(root, tmp_path):
     prepare_agent_source(root, cache_dir=tmp_path/'cache')
 
 
+def test_opt_in_license_links_are_regular_verified_copies(unit, tmp_path):
+    root, first, fetched = unit
+    upstream = tmp_path / 'upstream'
+    (upstream / 'LICENSE').write_text('terms')
+    (upstream / 'crates/example').mkdir(parents=True)
+    (upstream / 'crates/example/LICENSE').symlink_to('../../LICENSE')
+    git(upstream, 'add', '.')
+    git(upstream, 'commit', '-qm', 'crate license link')
+    revision = git(upstream, 'rev-parse', 'HEAD')
+    manifest = root / 'agent.toml'
+    manifest.write_text(manifest.read_text().replace(first, revision))
+    with pytest.raises(ValueError, match='symlinks are not supported'):
+        prepare(root, tmp_path)
+    manifest.write_text(manifest.read_text().replace('[source]', '[source]\ncopy_file_links = true'))
+    prepare(root, tmp_path)
+    copy = root / 'agent/crates/example/LICENSE'
+    assert not copy.is_symlink() and copy.read_text() == 'terms'
+    copy.unlink()
+    prepare(root, tmp_path)
+    assert copy.read_text() == 'terms' and fetched == [revision]
+    copy.write_text('changed')
+    with pytest.raises(ValueError, match='modified'):
+        prepare(root, tmp_path)
+
+
 def test_restore_pinned_version_then_repair_missing_file_without_refetch(unit, tmp_path):
     root, revision, fetched = unit
     manifest = (root/'agent.toml').read_bytes()

@@ -20,6 +20,7 @@ class AcpOtelSource:
     reply_steps = False
     exported_steps = True
     reads_network = True
+    require_model_spans = True
 
     def __init__(self):
         self.network = []
@@ -37,9 +38,9 @@ class AcpOtelSource:
         return otel_model(item, issues) if item["kind"] == "model" else None
 
     def complete(self, models, tools, native, issues, other_spans):
-        if not models:
+        if self.require_model_spans and not models:
             issues.append(EvidenceIssue("agent_otel_models_missing",
-                "The Agent exported no inference span with message content; the trajectory has no model step"))
+                "The Agent exported no inference span with message content"))
         exported = models + tools
         # A span is exported when it ends, its parent last. An operation whose
         # parent never arrived means the export stopped before the run did, so

@@ -70,7 +70,8 @@ def evaluation_image(agent, *, requirements, worker_module, control=None, deadli
         raise ValueError('Evaluation requirements.txt is missing or linked')
     with tempfile.TemporaryDirectory(prefix='abb-evaluation-') as temporary:
         with span('Prepare evaluation overlay', kind='preparation'):
-            root = Path(temporary) / 'agent-unit'
+            # macOS may expose /private/var through /var in TMPDIR.
+            root = Path(temporary).resolve() / 'agent-unit'
             shutil.copytree(agent.path, root, ignore=agent_build_ignore(agent.path), symlinks=True,
                             copy_function=checked_copy)
             materialize_file_links(root, check)

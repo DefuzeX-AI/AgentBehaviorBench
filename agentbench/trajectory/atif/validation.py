@@ -90,6 +90,8 @@ def evidence_report(bundle, graph, document):
         "raw_assigned_records": raw_assigned, "raw_unassigned_records": len(raw_keys) - raw_assigned,
         "coverage_scope": "Recorded model/tool operations; auxiliary records are preserved without inventing execution identity",
         "issues": [asdict(i) for i in graph.issues]}
+    if bundle.coverage:
+        report["coverage"] = bundle.coverage
     return relation_report, report
 
 

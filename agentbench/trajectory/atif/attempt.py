@@ -40,7 +40,8 @@ def write(directory, *, run=None, environ=None):
         raw = (root / FILENAME).read_bytes()
         return {"status": result.validation["status"], "path": FILENAME,
                 "sha256": hashlib.sha256(raw).hexdigest(), "steps": len(document["steps"]),
-                "issues": len(result.validation["issues"])}
+                "issues": len(result.validation["issues"]),
+                **({"coverage": result.validation["coverage"]} if "coverage" in result.validation else {})}
     except ModuleNotFoundError as exc:
         if exc.name != "harbor":
             return _failed(exc)

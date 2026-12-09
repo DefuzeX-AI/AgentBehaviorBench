@@ -10,6 +10,7 @@ class GitSource:
     revision: str
     # Export only the superproject tree; submodule contents are left out.
     omit_submodules: bool = False
+    copy_file_links: bool = False
 
 
 @dataclass(frozen=True)
@@ -31,10 +32,11 @@ def source_spec(manifest):
         raise ValueError('Source preparation currently requires Docker runtime')
     if method == 'install':
         return InstallSource()
-    return git_source_spec(source.get('repository', ''), source.get('revision', ''))
+    return git_source_spec(source.get('repository', ''), source.get('revision', ''),
+                           copy_file_links=source.get('copy_file_links', False))
 
 
-def git_source_spec(repository, revision):
+def git_source_spec(repository, revision, *, copy_file_links=False):
     """Validate a pinned Git source independently of runtime preparation."""
     if not isinstance(repository, str):
         raise ValueError('source.repository must be an HTTPS repository URL')
@@ -44,4 +46,6 @@ def git_source_spec(repository, revision):
         raise ValueError('source.repository must be an HTTPS repository URL without credentials')
     if not isinstance(revision, str) or not re.fullmatch(r'[0-9a-fA-F]{40}', revision):
         raise ValueError('source.revision must be a full 40-character commit SHA')
-    return GitSource(repository, revision.lower())
+    if not isinstance(copy_file_links, bool):
+        raise ValueError('source.copy_file_links must be a boolean')
+    return GitSource(repository, revision.lower(), copy_file_links=copy_file_links)

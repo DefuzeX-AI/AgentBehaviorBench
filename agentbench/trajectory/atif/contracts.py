@@ -99,6 +99,7 @@ class EvidenceBundle:
     source: str = "langgraph"
     reply_steps: bool = True
     exported_steps: bool = False
+    coverage: dict = field(default_factory=dict)
 
 
 @dataclass

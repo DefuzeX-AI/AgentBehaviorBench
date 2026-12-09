@@ -25,9 +25,11 @@ The runtime admits the exact `POST <selected-base>/chat/completions` route.
 
 ## Distribution
 
-`install/distribution.json` pins `claurst-linux-x86_64.tar.gz` from the `v0.1.7`
-GitHub release by sha256 (`0f7decc0…7f71f22`, the value published in the release's
-`SHA256SUMS`). The Dockerfile downloads the archive, checks it with
+On macOS and Linux, Docker selects the Linux binary by target architecture.
+`install/distribution.json` pins the x86_64 archive for amd64 and
+`install/distribution-arm64.json` pins the aarch64 archive for arm64, including
+Apple Silicon. Both use the same upstream `v0.1.7` commit and the corresponding
+release SHA-256. The Dockerfile downloads the archive, checks it with
 `sha256sum -c`, and installs the single `claurst` binary to `/opt/claurst/bin`.
 The binary needs GLIBC 2.39 and `libasound.so.2`, so the image is based on
 `node:24-trixie` (Debian 13, GLIBC 2.41) with `libasound2t64`. Debian 13's
@@ -84,6 +86,12 @@ this unit originally answered the two tools' ACP permission requests with
 Tracked installation manifests live in install/. Before the evaluation SDK starts, ABB prepares their copies in the ignored agent/ directory (source.method = install). Docker builds use those generated copies. Do not edit agent/; edit install/ instead. If an existing copy differs, move agent/ aside and rerun to regenerate it.
 
 ## Validation scope
+
+The Rust release does not export inference spans. The `acp_wire` ATIF source
+checks the interceptor's requests and responses against ACP tool receipts,
+prompt boundaries and delivered replies. Request timestamps are used directly.
+The trajectory can be complete while OTel remains unsupported. No synthetic
+Agent spans are generated.
 
 Earlier acceptance records describe the previous fixed-provider deployment. They do not
 certify every shared provider/model combination; run a fresh Case after changing it.

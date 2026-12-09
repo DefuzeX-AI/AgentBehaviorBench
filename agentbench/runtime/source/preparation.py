@@ -112,7 +112,7 @@ def _prepare_git_source(root, spec, target, record_path, cache_dir, check, outpu
     archive = source_archive(spec, cache_dir, check, output_fn)
     with tempfile.TemporaryDirectory(prefix='.abb-source-', dir=root) as temporary:
         staged = Path(temporary)/'agent'
-        inventory = extract_source(archive, staged, check)
+        inventory = extract_source(archive, staged, check, copy_file_links=spec.copy_file_links)
         missing = missing_files(target, inventory, check)
         # Publish inventory first so an interrupted installation is repairable.
         state = record_path.with_suffix('.tmp')

@@ -7,8 +7,14 @@ ENV PATH=/opt/claurst/bin:/opt/venv/bin:$PATH PYTHONPATH=/opt/abb-runtime \
     PYTHONUNBUFFERED=1 HOME=/home/agent
 WORKDIR /opt/agent
 COPY agent/ ./agent/
-RUN url=$(python3 -c "import json;print(json.load(open('agent/distribution.json'))['url'])") \
-    && sha=$(python3 -c "import json;print(json.load(open('agent/distribution.json'))['sha256'])") \
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+        amd64) manifest=agent/distribution.json ;; \
+        arm64) manifest=agent/distribution-arm64.json ;; \
+        *) echo "Unsupported Claurst architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && url=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['url'])" "$manifest") \
+    && sha=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['sha256'])" "$manifest") \
     && curl -fsSL --retry 3 -o /tmp/claurst.tar.gz "$url" \
     && echo "$sha  /tmp/claurst.tar.gz" | sha256sum -c - \
     && mkdir -p /opt/claurst/bin && tar -xzf /tmp/claurst.tar.gz -C /opt/claurst/bin claurst \

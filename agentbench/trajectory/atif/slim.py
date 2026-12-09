@@ -109,6 +109,7 @@ def execution_start(key, value, context):
 DOCUMENT = {
     "execution": execution,
     "source": keep,                   # the step source that read the records
+    "coverage": keep,                 # capture status and background evidence pointers
     "version_missing_reason": keep,
     "provenance": provenance,
     "issues": issues,

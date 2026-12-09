@@ -7,17 +7,14 @@ messages and tool results from `thread.json`. It does not implement an agent
 loop. A second prompt in the same session is rejected:
 the upstream CLI does not expose a session resume API.
 
-`Dockerfile.builder` follows the upstream static Linux build. Build it once from
-this unit directory before running ABB:
-
-```sh
-docker build --platform linux/amd64 --target builder -f Dockerfile.builder -t abb-zed-builder:2f808b3-settings-fix .
-```
-
-The runtime `Dockerfile` copies that builder's `/eval-cli` and adds the ABB worker.
-Compilation requires substantial disk space and time. Source is restored from
-the full Git commit in `agent.toml`; a fresh machine must build the native image
-with the command above before ABB execution.
+Run `agentbench chat zed` with Docker on macOS or Linux. ABB restores the full
+commit pinned in `agent.toml`, materializing the crates' license links as regular
+files. The multi-stage Dockerfile compiles the native Linux `eval-cli` for the
+Docker target (arm64 on Apple Silicon or ARM Linux, amd64 on x86_64), checks
+that it starts in the runtime image, and adds the ABB worker. No separate
+builder image or architecture override is required. The first build downloads
+Rust dependencies and needs substantial disk space and time. BuildKit caches
+Cargo downloads and keeps compiled objects separate by architecture.
 
 The pinned upstream `crates/eval_cli/src/main.rs` appends an extra quote to the
 settings JSON in `run_agent`, causing startup to fail with `trailing characters`.
@@ -32,8 +29,10 @@ follows the host's `ACP_MODEL_MODE` switch (replace by default). No provider is 
 the native tool set enabled. Native `result.json`, `thread.json`, `thread.md`
 and process logs are retained under `.zed-evidence/` in the workspace.
 
-Run a fixed single-prompt case with ABB's native SDK and inspect both execution
-status and `trajectory.json`. The CLI can close a response stream after receiving
-the final answer and cancel its background conversation-title request at process
-exit. ABB preserves those transport errors, so a successful native reply may
-coexist with a `partial` trajectory. Do not describe that as complete wire evidence.
+The `zed_eval` ATIF source checks model traffic against the ACP messages replayed
+from the native thread. The pinned CLI has no inference span exporter. Check
+`extra.abb.coverage` in `trajectory.atif.json` for OTel status and background
+calls. The separate, tool-free title request must match the upstream title
+prompt and a recorded main conversation. Its status and log pointers stay in
+`background_calls`, including on disconnect. Main request failures, missing
+receipts and unconfirmed replies still make the trajectory partial.
