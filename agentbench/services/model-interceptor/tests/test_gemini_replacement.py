@@ -39,6 +39,8 @@ class GeminiReplacementTest(unittest.TestCase):
             self.assertNotIn('x-goog-api-key', flow.request.headers)
             converted = json.loads(flow.request.content)
             self.assertEqual(converted['model'], 'replacement-model')
+            self.assertEqual(converted['top_k'], 64)
+            self.assertEqual(converted['reasoning'], {'enabled': True, 'exclude': False})
             self.assertEqual(converted['tools'][0]['function']['parameters']['type'], 'object')
             flow.response = http.Response.make(200, json.dumps({'choices': [{'index': 0, 'message': {
                 'tool_calls': [{'id': 'call_1', 'type': 'function', 'function': {'name': 'read_file', 'arguments': '{"path":"note.txt"}'}}]},
@@ -92,21 +94,48 @@ class GeminiReplacementTest(unittest.TestCase):
         self.assertEqual(output['response_format']['json_schema']['schema']['properties']['ok']['type'], 'boolean')
         self.assertEqual(output['tool_choice']['function']['name'], 'read_file')
 
-    def test_default_defuze_gateway_accepts_gemini_translation(self):
-        target = Target('defuze_server', 'defuze_server', 'https://gateway.test/api/sdk/models/deepseek',
-                        'deepseek-flash', {}, endpoint_paths={'/chat/completions': '/chat/completions'})
+    def _forward_to_gateway(self, source, *, family='deepseek', streaming=False):
+        target = Target('defuze_server', 'defuze_server', f'https://gateway.test/api/sdk/models/{family}',
+                        'target-model', {}, endpoint_paths={'/chat/completions': '/chat/completions'})
         config = ServiceConfig('gemini-cli', 100000, target,
             (Credential('gemini', 'google-api-key', 'token', 'secret'),), ())
+        method = 'streamGenerateContent?alt=sse' if streaming else 'generateContent'
         flow = SimpleNamespace(request=http.Request.make('POST',
-            'https://generativelanguage.googleapis.com/v1beta/models/source:streamGenerateContent?alt=sse',
-            json.dumps(request()).encode(), {'content-type': 'application/json', 'x-goog-api-key': 'token'}), response=None, metadata={})
-        with patch('defuzex_model_interceptor.observation.events.emit'):
+            f'https://generativelanguage.googleapis.com/v1beta/models/source:{method}',
+            json.dumps(source).encode(), {'content-type': 'application/json', 'x-goog-api-key': 'token'}), response=None, metadata={})
+        with patch('defuzex_model_interceptor.observation.events.emit') as emit:
             ModelInterceptorAddon(config).request(flow)
         self.assertIsNone(flow.response)
+        return flow, emit.call_args.kwargs
+
+    def test_default_defuze_gateway_accepts_gemini_translation(self):
+        flow, recorded = self._forward_to_gateway(request(), streaming=True)
         self.assertEqual(flow.request.host, 'gateway.test')
         self.assertEqual(flow.request.path, '/api/sdk/models/deepseek/chat/completions')
         self.assertIn('idempotency-key', flow.request.headers)
         self.assertEqual(flow.request.headers['authorization'], 'Bearer secret')
+        body = json.loads(flow.request.content)
+        self.assertEqual(set(body), {'messages', 'model', 'tools', 'stream', 'stream_options', 'thinking'})
+        self.assertEqual(body['thinking'], {'type': 'enabled'})
+        self.assertEqual(body['stream_options'], {'include_usage': True})
+        self.assertEqual(recorded['payload'], body)
+        self.assertEqual(recorded['source_payload']['generationConfig'], request()['generationConfig'])
+
+    def test_defuze_gemini_generation_options(self):
+        for family, thinking, expected in (
+            ('deepseek', {'thinkingBudget': 0}, {'thinking': {'type': 'disabled'}}),
+            ('deepseek', {'thinkingLevel': 'HIGH'}, {'reasoning_effort': 'high'}),
+            ('deepseek', {'thinkingBudget': 256}, {'thinking': {'type': 'enabled'}}),
+            ('minimax', {'thinkingBudget': -1}, {}),
+        ):
+            with self.subTest(family=family, thinking=thinking):
+                source = request()
+                source['generationConfig'].update(thinkingConfig=thinking, topP=0.9, maxOutputTokens=128)
+                flow, _ = self._forward_to_gateway(source, family=family)
+                body = json.loads(flow.request.content)
+                for key in ('tools', 'messages', 'model', 'stream'):
+                    body.pop(key)
+                self.assertEqual(body, {'top_p': 0.9, 'max_tokens': 128, **expected})
 
     def test_cli_synthetic_signature_and_thought_history(self):
         payload = request()

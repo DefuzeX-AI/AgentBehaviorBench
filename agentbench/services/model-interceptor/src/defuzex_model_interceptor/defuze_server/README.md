@@ -29,10 +29,17 @@ is checked afresh per container and never via a paid generation request. This
 does not certify the selected model's modalities or other protocol endpoints.
 
 Supported source protocols are Chat, thinking Chat, Responses, Anthropic Messages,
-and their existing token-counting adapters. Native wire conversion, streaming,
+Gemini REST and gRPC, and their existing token-counting adapters. Native wire conversion, streaming,
 credential validation and redacted evidence remain owned by the common proxy.
 Unsupported protocols fail before forwarding. Separate-target ACP observe mode
 and native `/models` metadata forwarding are rejected explicitly.
+
+Gemini requests use Chat Completions. The gateway rejects top-level `top_k`
+and `reasoning` with HTTP 422. The interceptor omits both fields and retains
+the original generation settings in source evidence. For DeepSeek, a zero
+thinking budget disables thinking, automatic and positive budgets enable it,
+and `thinkingLevel` maps to `reasoning_effort`. Exact thinking token budgets,
+`includeThoughts`, and top-k sampling have no direct gateway equivalent.
 
 `target.py` adds one fresh Idempotency-Key to each prepared outbound request.
 Transport reuse of that request retains its header. Independent Agent retries
