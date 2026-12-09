@@ -76,7 +76,7 @@ class EgressSettings:
 class DockerPolicy:
     cpus: float = 1.0
     memory: str = "2g"
-    pids_limit: int = 128
+    pids_limit: int = 512
     # Capacity limit, not a reservation; tmpfs usage also counts toward memory.
     tmpfs_size: str = "1g"
     egress: EgressSettings = EgressSettings()
