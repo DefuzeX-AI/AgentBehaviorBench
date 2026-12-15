@@ -4,10 +4,17 @@ agent_id = "librefang"
 display_name = "LibreFang native ACP"
 framework = "acp"
 
+[otel]
+profile = "native-otlp"
+protocol = "grpc"
+endpoint_env = "ABB_LIBREFANG_TRACE_ENDPOINT"
+enable_env = { OTEL_BSP_SCHEDULE_DELAY = "200" }
+
 [evaluation]
 replay_safe = false
 
 [source]
+copy_file_links = true
 repository = "https://github.com/librefang/librefang"
 revision = "7fa13649f6b72c88301323abda2a92a80e1c290b"
 downloaded_on = "2026-11-22"

@@ -4,7 +4,18 @@ This unit builds [NullClaw](https://github.com/nullclaw/nullclaw) (`nullclaw/nul
 `5f1cade0`, version 2026.5.29) from source and runs its native ACP server (`nullclaw acp`,
 newline-delimited JSON-RPC on stdio; each prompt runs `nullclaw agent invoke` with the session cwd
 as workspace). ABB drives one ACP session per Case. `source.method = "git"` restores the pinned
-checkout into `agent/`; no upstream file is modified.
+checkout into `agent/`. The builder applies `observer-content.patch` to the image's copy only.
+
+## Model observations
+
+When ABB enables message capture, the existing `llm.response` span includes
+the input of the actual attempt and the provider's returned content. The
+attribute `abb.instrumentation=abb.nullclaw.observer` identifies this ABB
+extension. History compaction uses the same observer for each summary
+request, after provider redaction and before local summary truncation.
+Diagnostic previews remain separate. Text-form tool requests
+remain model text. A tool name or timestamp alone does not link an
+execution to a particular call.
 
 This unit uses default model selection; no `[model]` declaration is needed. ABB passes the
 resolved configuration through `ABB_AGENT_MODEL_API_KEY`, `ABB_AGENT_MODEL_BASE_URL` and

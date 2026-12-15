@@ -61,6 +61,11 @@ def prepare(environ):
         "memory": {"backend": "sqlite", "auto_save": True},
         "autonomy": {"level": "supervised", "workspace_only": True, "max_actions_per_hour": 20},
     }
+    if environ.get("ABB_OTEL_PROFILE") == "native-otlp":
+        config["diagnostics"] = {
+            "backend": "otel",
+            "otel": {"endpoint": environ["OTEL_EXPORTER_OTLP_ENDPOINT"], "service_name": "nullclaw"},
+        }
     home = Path(tempfile.mkdtemp(prefix="abb-nullclaw-home-"))
     nc = home / ".nullclaw"
     nc.mkdir(mode=0o700)
