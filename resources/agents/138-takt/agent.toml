@@ -33,6 +33,14 @@ command = ["python", "/opt/agent/bootstrap/start.py"]
 cwd = "/workspace"
 permission_policy = "allow_once"
 
+[otel]
+profile = "native-otlp"
+protocol = "http/json"
+
+[otel.enable_env]
+TAKT_OBSERVABILITY_ENABLED = "true"
+OTEL_BSP_SCHEDULE_DELAY = "200"
+
 [llm_interception]
 trust_plugin = "pem-env"
 tool_routes = []

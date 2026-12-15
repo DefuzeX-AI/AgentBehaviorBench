@@ -74,6 +74,10 @@ def main() -> int:
     # ACP stdio directly.
     child = subprocess.Popen(command, env=environ)
     signal.signal(signal.SIGTERM, lambda *_: child.terminate())
+    if (environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+            and environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") == "true"):
+        from transcript import watch
+        return watch(child, home)
     return child.wait()
 
 

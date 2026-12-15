@@ -29,6 +29,10 @@ def main():
     os.environ["OPENAI_API_KEY"] = os.environ["ABB_AGENT_MODEL_API_KEY"]
     os.environ["OPENAI_BASE_URL"] = os.environ["ABB_AGENT_MODEL_BASE_URL"]
     accept_typed_prompt_blocks()
+    if (os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+            and os.environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") == "true"):
+        import observe_tools
+        observe_tools.install()
     from praisonai.acp import serve
     serve(workspace="/workspace/project", model="openai/" + os.environ["ABB_AGENT_MODEL"])
 

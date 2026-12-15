@@ -11,6 +11,14 @@ shutil.copytree(root, deployment, dirs_exist_ok=True)
 config = yaml.safe_load((deployment/"config.yaml.example").read_text())
 config["llm"].update(api_key=os.environ["ABB_AGENT_MODEL_API_KEY"],
     base_url=os.environ["ABB_AGENT_MODEL_BASE_URL"], model=os.environ["ABB_AGENT_MODEL"])
+if os.environ.get("ABB_OTEL_PROFILE") == "native-otlp":
+    # SGR's factory selects its Langfuse OpenAI client from this native setting.
+    # The run-local receiver accepts OTLP directly at /v1/traces.
+    config["langfuse"] = {
+        "enabled": True, "host": os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"],
+        "public_key": "pk-lf-abb-sgr", "secret_key": "local-only",
+    }
+    os.environ["LANGFUSE_OTEL_TRACES_EXPORT_PATH"] = "/v1/traces"
 if os.environ.get("ABB_AGENT_MODEL_PROVIDER") == "deepseek":
     # The native loop requires tool_choice=required, supported in non-thinking mode.
     config["llm"].setdefault("extra_body", {})["thinking"] = {"type": "disabled"}
@@ -27,4 +35,7 @@ path = deployment/"config.yaml"
 path.write_text(yaml.safe_dump(config))
 path.chmod(0o600)
 os.chdir(deployment)
-os.execv(sys.executable, [sys.executable, "-m", "sgr_agent_core.acp", "--config", str(path)])
+entry = ["-m", "sgr_agent_core.acp"]
+if os.environ.get("ABB_OTEL_PROFILE") == "native-otlp":
+    entry = [str(Path(__file__).with_name("capture.py"))]
+os.execv(sys.executable, [sys.executable, *entry, "--config", str(path)])

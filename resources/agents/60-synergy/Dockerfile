@@ -20,6 +20,8 @@ RUN cd agent && bun packages/local-runtime/script/build-watcher.ts --local
 COPY --from=native-build /build/sandbox/target/release/synergy-sandbox-linux /opt/agent/agent/packages/local-runtime/src/sandbox/helper-linux/target/release/synergy-sandbox-linux
 COPY --from=native-build /build/pty/target/release/libsynergy_pty.so /opt/agent/agent/packages/local-runtime/.artifacts/pty/linux-x64-glibc/libsynergy_pty.so
 COPY bootstrap/ ./bootstrap/
+RUN test "$(npm view @ai-sdk/otel@1.0.143 dist.integrity)" = 'sha512-VrFBXjg3/nBS0+adOyjEYQ6g9BQVdJmuK2eACqWCYd9GAQW8siQcukBht+U0cjHxiwqEkDPg1NDKeXoaew9c+Q==' \
+    && npm install --prefix /opt/abb-synergy-otel --ignore-scripts --no-audit --no-fund @ai-sdk/otel@1.0.143
 COPY .abb-runtime/ /opt/abb-runtime/
 COPY agent.toml ./
 USER agent

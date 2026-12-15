@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends git build-essen
 WORKDIR /opt/agent/agent
 COPY agent/ ./
 RUN SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0+abb.1775f8b pip install --no-cache-dir '.[all]' \
-    'opentelemetry-sdk>=1.30,<2' 'jsonschema>=4.23,<5'
+    'agent-client-protocol==0.12.1' 'opentelemetry-sdk>=1.30,<2' 'jsonschema>=4.23,<5'
 ENV HOME=/home/agent PYTHONPATH=/opt/abb-runtime:/opt/agent/agent
 FROM dependencies
 WORKDIR /opt/agent

@@ -30,7 +30,26 @@ def start(args, name):
     processes.append(proc)
     return proc
 
+def observe_client():
+    """Observe only the live LiteLLM completion used by draft chat."""
+    import litellm
+    from agentbench.harness.otel.model_client import ModelCall
+    original = litellm.acompletion
+
+    async def completion(*args, **kwargs):
+        request = {k: kwargs[k] for k in ('model', 'messages', 'tools') if k in kwargs}
+        call = ModelCall(json.dumps(request).encode(), "redcell.litellm")
+        response = await original(*args, **kwargs)
+        call.feed(response.model_dump_json().encode())
+        call.finish()
+        return response
+
+    litellm.acompletion = completion
+
+
 async def chat():
+    if os.environ.get('OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT') == 'true':
+        observe_client()
     import httpx
     from redcell_core.seed import bootstrap
     from app.main import app

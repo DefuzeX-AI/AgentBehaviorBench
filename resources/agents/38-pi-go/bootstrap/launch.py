@@ -42,6 +42,10 @@ def prepare(environ: dict[str, str], home: Path, start_relay=model_relay.start) 
         raise ValueError(f"{BASE_URL_ENV} must be an HTTPS URL without query or fragment")
 
     child = {**environ, "HOME": str(home), "OPENAI_API_KEY": key}
+    # ADK Go v2.6 interprets "true" as EVENT_ONLY. ABB collects traces.
+    capture = "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"
+    if child.get(capture) == "true" and child.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
+        child[capture] = "SPAN_ONLY"
     url = base_url
     if not parsed.path.rstrip("/").endswith("/v1"):
         _, url = start_relay(base_url)
