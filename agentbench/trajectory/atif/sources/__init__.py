@@ -7,12 +7,15 @@ recorded in the invocation requests decides. Nothing is detected from an
 Agent's name. A format that needs its own reading adds a module here and
 registers it below.
 """
-from .acp_otel import AcpOtelSource
+from .acp_otel import AcpOtelSource, ServiceOtelSource, TauOtelSource
 from .acp_wire import AcpWireSource, ZedEvalSource
+from .deepagents_js import DeepAgentsJsSource
+from .kimi import KimiWireSource
 from .langfuse import LangfuseSource
 from .langgraph import LangGraphSource
 
-_FACTORIES = {cls.name: cls for cls in (LangfuseSource, LangGraphSource, AcpOtelSource, AcpWireSource, ZedEvalSource)}
+_FACTORIES = {cls.name: cls for cls in (LangfuseSource, LangGraphSource, AcpOtelSource, AcpWireSource,
+                                        DeepAgentsJsSource, KimiWireSource, ServiceOtelSource, TauOtelSource, ZedEvalSource)}
 # [adapter] type -> source. An attempt that recorded no adapter type at all
 # predates these records and is read from its framework records.
 _DEFAULTS = {"langgraph": "langgraph", "acp": "acp_otel", None: "langgraph"}

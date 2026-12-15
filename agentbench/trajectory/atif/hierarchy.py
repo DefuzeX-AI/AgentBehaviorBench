@@ -182,11 +182,17 @@ def resolve_hierarchy(bundle, *, adapters=()):
         calls = output.get("tool_calls") or model["output"].get("tool_calls") or []
         model_rows.append({**deepcopy(model), "execution_id": owners[model["id"]],
                            "emitted_tool_ids": [c["id"] for c in calls if c.get("id")]})
-    tool_rows = [{**t, "execution_id": owners[t["id"]]} for t in bundle.tools]
+    tool_rows = [{**t, "execution_id": owners[t["id"]]} for t in bundle.tools if not t.get("nested_under_span")]
     relations = projected_links(model_rows, tool_rows, scope_keys=(*SCOPE_KEYS, "execution_id"))
+    if bundle.builder_version >= 14:
+        from .call_evidence import refine_calls
+        refine_calls(bundle, model_rows, relations)
     for mid, values in relations.items():
         for value in values:
-            if value["status"] != "exact":
+            if value["status"] == "result_observed":
+                issues.append(EvidenceIssue("tool_execution_unconfirmed",
+                    "Model history contains the result but no execution receipt is linked", [mid, value["tool_call_id"]]))
+            elif value["status"] not in ("exact", "structured_output"):
                 issues.append(EvidenceIssue("tool_" + value["status"], "Tool association is not exact", [mid, value["tool_call_id"]]))
     span_owners = {sid: owner(sid) for sid in bundle.spans}
     return ExecutionGraph(key.id, nodes, owners, accepted, relations, issues, facts, span_owners)

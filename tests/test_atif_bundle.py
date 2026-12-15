@@ -11,6 +11,32 @@ from agentbench.trajectory.atif.bundle_validation import verify_bundle
 from agentbench.trajectory.atif.evidence_store import EvidenceStore, EvidenceResolver, preserve_bytes, restore_bytes, json_bytes, safe_path
 
 
+def test_v11_bundle_keeps_legacy_laminar_operations(tmp_path, monkeypatch):
+    from functools import partial
+    from agentbench.trajectory.atif import bundle, export, provenance, reader
+    from tests.test_atif_acp_otel import attempt, exported_span
+    source = tmp_path / "source"
+    row = exported_span("litellm.completion", 1, **{
+        "lmnr.span.type": "LLM",
+        "gen_ai.input.messages": [{"role": "user", "content": "hello"}],
+        "gen_ai.output.messages": [{"role": "assistant", "content": "delivered text"}]})
+    row["scope"]["name"] = "lmnr.tracer"
+    attempt(source, [row])
+    assert len(reader.read_evidence(source).models) == 1
+    assert not reader.read_evidence(source, builder_version=11).models
+    with monkeypatch.context() as patch:
+        patch.setattr(provenance, "BUILDER_VERSION", 11)
+        for module in (bundle, export):
+            patch.setattr(module, "read_evidence", partial(reader.read_evidence, builder_version=11))
+        path = Path(export_bundle(source, tmp_path / "out", allow_incomplete=True)["path"])
+    assert verify_bundle(path)["passed"]
+    manifest = json.loads((path / "manifest.json").read_text())
+    manifest["provenance"]["builder_version"] = 13
+    save(path / "manifest.json", manifest)
+    with pytest.raises(ValueError, match="builder version"):
+        verify_bundle(path)
+
+
 def test_value_sharing_and_user_marker_keys(tmp_path):
     store = EvidenceStore(tmp_path, threshold=32)
     text = "中文 España " * 100

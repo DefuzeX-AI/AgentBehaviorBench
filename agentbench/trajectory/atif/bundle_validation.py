@@ -125,7 +125,12 @@ def verify_bundle(directory):
         from .hierarchy import resolve_hierarchy
         from .validation import validate_export, evidence_report
         from .validation import content_checks
-        bundle = read_evidence(reconstructed, allow_incomplete=manifest["allow_incomplete"])
+        # Reapply the operation rules that produced the frozen association map.
+        version = manifest["provenance"]["builder_version"]
+        if version != original["extra"]["abb"]["provenance"]["builder_version"]:
+            raise ValueError("Inconsistent bundle builder version")
+        options = {"allow_incomplete": manifest["allow_incomplete"], "builder_version": version}
+        bundle = read_evidence(reconstructed, **options)
         results = {item["folder"] + "/result.json": item["result"] for item in bundle.inputs}
         for step, restored_step in zip(doc["steps"], original["steps"]):
             abb = (step.get("extra") or {}).get("abb", {})
@@ -138,7 +143,7 @@ def verify_bundle(directory):
         restored_model = Trajectory.model_validate(original)
         native = bundle
         if manifest["provenance"].get("builder_version", 0) >= 4:
-            native = read_evidence(reconstructed, allow_incomplete=manifest["allow_incomplete"], include_network=False)
+            native = read_evidence(reconstructed, include_network=False, **options)
         native_graph = graph if native is bundle else resolve_hierarchy(native, adapters=manifest["adapters"])
         validate_export(native, native_graph, Trajectory.model_validate(doc), evidence_resolver=resolver)
         association, coverage = evidence_report(bundle, graph, restored_model)

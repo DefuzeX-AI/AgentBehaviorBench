@@ -8,8 +8,8 @@ from .clock import clock
 _TERMINAL = {"completed": "succeeded", "failed": "error"}
 
 
-def acp_tool_reports(native):
-    """The ACP messages about each tool call, by (session, tool call id)."""
+def acp_tool_reports(native, *, split_invocations=False):
+    """Some clients restart their call counter on each prompt."""
     reports = defaultdict(list)
     for event in native:
         data = event.get("data") or {}
@@ -17,7 +17,10 @@ def acp_tool_reports(native):
         if (event.get("event") == "session_update" and isinstance(update, dict)
                 and update.get("sessionUpdate") in ("tool_call", "tool_call_update")
                 and isinstance(update.get("toolCallId"), str) and update["toolCallId"]):
-            reports[data.get("session_id"), update["toolCallId"]].append(event)
+            key = (data.get("session_id"), update["toolCallId"])
+            if split_invocations:
+                key += (data.get("input_id"), data.get("invocation_id"))
+            reports[key].append(event)
     return reports
 
 
@@ -45,7 +48,7 @@ def acp_tool(session, call_id, events):
             "sources": [ACP], "clock": clock(first.get("timestamp"))}
 
 
-def reply_segments(native):
+def reply_segments(native, *, include_whitespace=False):
     """Text each session sent over ACP, cut where a tool call or a prompt boundary interrupts it."""
     segments, current = [], {}
     for event in native:
@@ -69,4 +72,4 @@ def reply_segments(native):
             segments.append(current[session])
         current[session]["text"] += content["text"]
         current[session]["evidence"].extend(event["evidence"])
-    return [segment for segment in segments if segment["text"].strip()]
+    return segments if include_whitespace else [segment for segment in segments if segment["text"].strip()]

@@ -62,8 +62,42 @@ reason. Without a frozen adapter type (a standalone observe run) the
 `framework` recorded in the invocation requests decides; an attempt that
 recorded neither is read with `langgraph`. A format that needs its own reading adds a module to `sources/`
 and registers it in `sources/__init__.py`; the shared reader, ownership,
-assembly, validation and stored form do not change. Only `acp_otel` converts
-the interceptor records in `logs/network.jsonl`.
+assembly, validation and stored form do not change. ACP sources can convert
+the interceptor records in `logs/network.jsonl` into model steps.
+
+#### Callback coverage and delivery
+
+Builder v13 checks Langfuse generations against recorded `llm_response` events.
+It uses the client payload when available and compares visible text and ordered
+tool calls, including their IDs, names and arguments. Each generation can
+account for one reply. The counts and line numbers in
+`extra.abb.coverage.model_responses` distinguish unmatched and unverifiable
+responses. Either causes `model_response_gap` and a partial trajectory.
+An empty response without tool calls is unverifiable. This comparison cannot
+establish ownership. Network failures, transport retries and calls outside
+the interceptor's coverage require separate review.
+
+A unit with a structured result may declare `reply_field = "markdown"` under
+`[atif]` to identify the text in `result.json` at `output.markdown`. The
+frozen declaration applies to sources that project delivery steps. A missing
+or blank field on a successful result causes `missing_declared_reply`.
+The delivered article cites its result file and adds no model call or usage.
+
+For Langfuse a frozen `[atif] unassigned_steps = true` displays recorded
+operations with unresolved ancestry as steps marked `extra.abb.owner = "unknown"`.
+They keep their own evidence and are counted once. The root does not own
+them. Missing parents and unassigned operations still make the run partial.
+Without this option the unassigned records stay in the extension field.
+
+The `openhands` adapter follows a recorded subprocess boundary under the
+launching tool. The `research_subtopic` adapter checks the worker's task index
+and exact entry question against its parent tool's ordered subtopics. These
+adapters are opt-in. A tool result may reference several child trajectories.
+
+Portable verification uses the builder version shared by the manifest and
+restored ATIF. The v11 rules predate dispatcher deduplication and additional
+SDK decoders. The v12 rules predate stricter receipt reconciliation. File
+digests, reconstructed operations and evidence references are still checked.
 
 `acp_otel` reads nothing ABB wrote while relaying ACP: the tool spans and ACP
 message copies in `framework.jsonl` are not a step source.
@@ -78,7 +112,7 @@ An ACP Agent's run is recorded three times, each on its own clock:
 | `network` | `logs/network.jsonl` | Every model call, as the interceptor saw it on the wire |
 | `acp` | `steps/NNNN/acp-events.jsonl` | Each prompt's start, tool call reports, reply text |
 
-`sources/merge.py` folds them into one set of records. An operation several
+`agentbench/trajectory/association.py` folds them into one set of records. An operation several
 records hold becomes one step that names them in `extra.abb.sources`; an
 operation only one of them holds is kept and names that one.
 
@@ -89,7 +123,8 @@ operation only one of them holds is kept and names that one.
 | Reply text | The text a session sent, cut at tool calls and prompt boundaries, equals a model call's text. | `acp`, model call |
 | User message | Only ACP records when a prompt was sent. | `acp` |
 
-Time never pairs two records. It only orders the merged ones:
+Clocks order candidates with equal output keys and place merged records on
+the timeline. A timestamp alone cannot establish a match.
 
 - a step is dated by its span start; without a span by its ACP report; with
   only a wire record by the request time minus 140 ms, the median lead of a
@@ -249,11 +284,13 @@ its actual `Agent`, `Step`, `ToolCall`, `ObservationResult`, and
 | File | Responsibility |
 | --- | --- |
 | `agentbench/trajectory/atif/contracts.py` | Internal evidence, execution identity, delegation proposals, issues, and export result dataclasses. |
-| `reader.py` | Guarded source reads, three ABB layouts, Inputs, ACP events, session binding, and auxiliary OTel/runtime evidence. |
+| `reader.py` | Guarded source reads, three ABB layouts, Inputs, ACP events, and auxiliary OTel/runtime evidence. |
 | `sources/__init__.py`, `sources/base.py` | Step-source factory, contract, and the record builders for exported spans. |
 | `sources/langgraph.py` | Callback step records: exact model/framework merging, interrupted streams, chain records. |
 | `sources/acp_otel.py` | Exported-span step records for ACP Agents and session inheritance. |
-| `sources/merge.py` | Wire model calls and ACP tool reports as records; pairing with the exported records; `sources` and clocks. |
+| `agentbench/trajectory/evidence/` | Framework, wire, ACP and OTel records, evidence references and clocks. |
+| `agentbench/trajectory/integrations/` | Protocol and instrumentation-specific decoding. |
+| `agentbench/trajectory/association.py` | Span correlation, session binding and cross-source pairing. |
 | `timeline.py` | Root steps of a merged source in clock order: user steps at `prompt_started`, unclaimed ACP reply text. |
 | `adapters/base.py`, `adapters/__init__.py` | Delegation protocol and explicitly selected Strategy registry. |
 | `adapters/deepagents.py` | Tool-to-named-agent graph boundaries using parent spans, actual entry metadata, and delegation arguments. |
@@ -287,7 +324,7 @@ ownership. Unknown tool executions remain candidates during scoped matching,
 preventing a falsely unique tool association.
 
 The trace inventory links compatible network and framework spans and retains
-transport retries. Starting with builder version 4, ATIF assembly uses the
+transport retries. For the LangGraph callback source, ATIF assembly uses the
 native evidence before that join. An interceptor request or response cannot
 supply an ATIF step, system prompt, tool call or usage. The portable bundle
 keeps the transport evidence under `runs/`. A recorded outward reply can
@@ -303,8 +340,9 @@ errors, interrupted models, and cancelled runs retain distinct statuses. Unknown
 model call counts are not set to zero. Only recorded usage/cost is exported;
 incomplete totals are not presented as full totals.
 
-Normalized operations with unknown execution ownership are retained in root
-`extra.abb.unassigned_records`. Native JSONL records, including malformed final
+Normalized operations with unknown execution ownership that are not displayed
+as unknown steps are retained in root `extra.abb.unassigned_records`.
+Native JSONL records, including malformed final
 lines, chain events, and OTel envelopes, are preserved in `extra.abb.raw_records`.
 Auxiliary OTel payloads/runtime/configuration facts are retained separately.
 The association report accounts for every raw source position as assigned or

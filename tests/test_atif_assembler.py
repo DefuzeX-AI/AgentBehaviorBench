@@ -83,6 +83,13 @@ def test_known_execution_unlinked_tool_is_retained_without_fake_model(tmp_path):
     assert len(independent) == 1
     assert independent[0].llm_call_count is None
     assert independent[0].observation.results[0].source_call_id is None
+    from agentbench.trajectory.atif.slim import stored_document
+    stored = stored_document(result.document.to_json_dict(), tmp_path)
+    step = next(s for s in stored["steps"] if s.get("extra", {}).get("abb", {}).get("kind") == "independent_tool")
+    observed, = step["observation"]["results"]
+    assert "source_call_id" not in observed
+    assert observed["extra"]["abb"]["tool_name"] == "calculate_sum"
+    assert observed["extra"]["abb"]["tool_call_id"] == "tool-1"
 
 
 def test_numbered_turns_and_identical_deliveries(tmp_path):
@@ -99,6 +106,30 @@ def test_numbered_turns_and_identical_deliveries(tmp_path):
         pair for i in range(1, 12) for pair in [("user", str(i)), ("agent", "Hola")]]
     assert result.validation["observed_models"] == result.validation["unassigned_records"] == 0
     assert len(read_evidence(tmp_path).models) == 1
+
+
+def test_declared_document_delivery_is_not_a_model_call(tmp_path):
+    folder = fixture(tmp_path, layout="steps")
+    save(tmp_path / "request/target.json", {"runtime": {"atif": {"reply_field": "markdown"}}})
+    save(folder / "result.json", {"status": "succeeded", "output": {"markdown": "# Body\n", "other": "debug"}})
+    result, _ = build_export(tmp_path)
+    last = result.document.steps[-1]
+    assert last.message == "# Body\n" and last.llm_call_count is None
+    assert last.extra["abb"]["result_source"].endswith("/result.json")
+    save(folder / "result.json", {"status": "succeeded", "output": {"other": "debug"}})
+    result, bundle = build_export(tmp_path)
+    assert result.validation["status"] == "partial"
+    assert any(i.code == "missing_declared_reply" for i in bundle.issues)
+
+
+def test_native_terminal_question_is_a_visible_delivery(tmp_path):
+    from tests.atif_fixtures import save
+    folder = fixture(tmp_path, layout="steps")
+    save(folder / "result.json", {"status": "succeeded", "output": {
+        "status": "awaiting_user_input", "workflow_completed": False, "prompt": "Which column?"}})
+    result, _ = build_export(tmp_path)
+    step, = [s for s in result.document.steps if (s.extra or {}).get("abb", {}).get("result_source")]
+    assert step.message == "Which column?" and step.llm_call_count is None
 
 
 def test_only_confirmed_reply_is_projected(tmp_path):

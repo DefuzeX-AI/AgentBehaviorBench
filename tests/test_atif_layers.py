@@ -36,7 +36,7 @@ def test_converter_digests_cover_atif_and_shared_layers():
     digests = converter_sources()
     root = Path(association.__file__).parent
     for key in ("reader.py", "sources/acp_otel.py", "trajectory/integrations/gemini_cli.py",
-                "trajectory/evidence/otel.py", "trajectory/evidence/acp.py",
+                "trajectory/evidence/otel.py", "trajectory/integrations/openinference.py",
                 "trajectory/association.py"):
         path = root.parent / key if key.startswith("trajectory/") else root / "atif" / key
         assert digests[key] == hashlib.sha256(path.read_bytes()).hexdigest()

@@ -56,6 +56,18 @@ def view(trajectory):
     return [(step.source, step.message, step.extra["abb"].get("sources")) for step in trajectory.steps]
 
 
+def test_transport_copy_leaves_one_wire_call_and_missing_model_span(tmp_path):
+    relay = at(2, call_span(text="answer"))
+    relay.update(origin="auto_instrumented", scope={"name": "abb.instrumentation.model_relay"})
+    attempt(tmp_path, [relay], sessions=([prompt(1), said(3, "answer"), acp("prompt_completed", 4)],))
+    wire(tmp_path, ("n1", 2.1, "answer", ()))
+    result, bundle = build_export(tmp_path)
+    assert result.validation["status"] == "partial"
+    assert [issue["code"] for issue in result.validation["issues"]] == ["agent_otel_models_missing"]
+    assert view(result.document)[1:] == [("agent", "answer", ["network", "acp"])]
+    assert [model["call_id"] for model in bundle.models] == ["n1"]
+
+
 def test_two_text_turns_alternate_and_name_all_three_records(tmp_path):
     # Exported out of order, and neither answer names its turn: only the clocks order them.
     attempt(tmp_path, [at(12, call_span(2, text="second answer")), at(2, call_span(1, text="first answer"))],
