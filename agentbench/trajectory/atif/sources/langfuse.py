@@ -3,7 +3,8 @@ import json
 
 from agentbench.trajectory.content import framework_input, framework_output
 from ..contracts import EvidenceIssue, stable_id
-from .base import Recorded, _exported, references
+from agentbench.trajectory.evidence import references
+from .base import Recorded, _exported
 
 
 def decode(value):

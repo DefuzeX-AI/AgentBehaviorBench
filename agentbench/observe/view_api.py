@@ -213,7 +213,7 @@ class RunViewAPI:
     def spans(self):
         """Agent-exported spans of this attempt; nothing is derived from other records."""
         from agentbench.harness.otel.evidence import display_span
-        from agentbench.trajectory.agent_otel import rows
+        from agentbench.trajectory.evidence.otel import rows
         spans, statuses = {}, []
         agent_status = self.read('otel/status.json')
         if agent_status:

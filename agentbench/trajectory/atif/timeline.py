@@ -1,6 +1,6 @@
 """Order a root execution's steps on the one timeline its merged records share.
 
-Used for sources whose records carry a clock each (``sources/merge.py``). A
+Used for sources whose records carry a clock each (``evidence/clock.py``). A
 user step stands where its prompt was sent, the ACP ``prompt_started`` report,
 and every other step where its operation started. Reply text the root session
 sent over ACP that no model record carries is a step of its own.
@@ -10,8 +10,10 @@ import json
 from harbor.models.trajectories import Step
 
 from agentbench.observe.artifact_paths import SESSION_OUTPUT
+from agentbench.trajectory.evidence import ACP
+from agentbench.trajectory.evidence.acp import reply_segments
+from agentbench.trajectory.evidence.clock import clock
 from .replies import record_turn, turn_scope
-from .sources.merge import ACP, clock, reply_segments
 
 
 def prompt_starts(bundle):

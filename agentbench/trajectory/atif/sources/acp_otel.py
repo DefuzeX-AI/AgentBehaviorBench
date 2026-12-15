@@ -11,7 +11,8 @@ from collections import defaultdict
 
 from ..contracts import EvidenceIssue
 from .base import Recorded, otel_model, otel_tool
-from .merge import merge, network_models
+from agentbench.trajectory.association import merge
+from agentbench.trajectory.evidence.network import network_models
 
 
 class AcpOtelSource:

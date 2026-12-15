@@ -3,7 +3,9 @@ from datetime import timedelta
 
 from ..contracts import EvidenceIssue
 from .acp_otel import AcpOtelSource
-from .merge import ACP, NETWORK, clock, network_models
+from agentbench.trajectory.evidence import ACP, NETWORK
+from agentbench.trajectory.evidence.clock import clock
+from agentbench.trajectory.evidence.network import network_models
 
 
 class AcpWireSource(AcpOtelSource):

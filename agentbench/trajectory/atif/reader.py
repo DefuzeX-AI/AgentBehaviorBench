@@ -10,13 +10,14 @@ import json
 from agentbench.observe.artifact_paths import SESSION_OUTPUT, canonical_relative
 from agentbench.observe.interactions import InteractionIndex, _files
 from agentbench.observe.input_artifacts import read_input_artifacts
-from agentbench.observe.tool_links import compatible
 from agentbench.observe.view_api import RunViewAPI
-from agentbench.trajectory.agent_otel import content, correlate, operations
+from agentbench.trajectory.association import bind_sessions, correlate
+from agentbench.trajectory.evidence import references
+from agentbench.trajectory.evidence.otel import content, operations
 from .contracts import EvidenceBundle, EvidenceIssue, stable_id
 from .provenance import snapshot, ensure_unchanged
 from .sources import AcpWireSource, declared, select
-from .sources.base import _scope, references
+from .sources.base import _scope
 
 
 def read_evidence(directory, *, allow_incomplete=False, include_network=True, run=None, source=None):
@@ -143,31 +144,3 @@ def read_evidence(directory, *, allow_incomplete=False, include_network=True, ru
         source.validate(bundle)
     ensure_unchanged(bundle)
     return bundle
-
-
-def bind_sessions(tools, native):
-    """Give a tool the ACP session that reported its call.
-
-    A tool record carries no session of its own. The Agent's ACP messages name
-    the session beside the same tool call id; only a unique session in a
-    compatible invocation is taken, with those messages as evidence.
-    """
-    for tool in tools:
-        matches = []
-        for event in native:
-            data = event["data"]
-            update = data.get("update") or {}
-            if (isinstance(update, dict) and tool.get("tool_call_id")
-                    and update.get("toolCallId") == tool["tool_call_id"]
-                    and data.get("session_id") and compatible(tool, data)):
-                matches.append(event)
-        sessions = {event["data"]["session_id"] for event in matches}
-        if len(sessions) == 1:
-            session, = sessions
-            if tool.get("native_session_id") not in (None, session):
-                tool["identity_conflicts"] = [*(tool.get("identity_conflicts") or []), "native_session_id"]
-            else:
-                tool["native_session_id"] = session
-                tool["session_evidence"] = [ref for event in matches for ref in event.get("evidence", [])]
-        elif len(sessions) > 1:
-            tool["identity_conflicts"] = [*(tool.get("identity_conflicts") or []), "native_session_id"]
