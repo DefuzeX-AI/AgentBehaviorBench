@@ -161,13 +161,16 @@ class EvidenceWriter:
             raise ValueError("Expected an OTLP request object")
         for rs in batch.get("resourceSpans", []):
             for ss in rs.get("scopeSpans", []):
+                # Native exporters and ABB instrumentation can share a receiver.
+                scope_name = (ss.get("scope") or {}).get("name") or ""
+                instrumented = self.config.profile.endswith("-auto") or scope_name.startswith("abb.instrumentation.")
                 for original in ss.get("spans", []):
                     span = dict(original)
                     span["traceId"] = _identifier(span["traceId"], 32)
                     span["spanId"] = _identifier(span["spanId"], 16)
                     if span.get("parentSpanId"):
                         span["parentSpanId"] = _identifier(span["parentSpanId"], 16)
-                    origin = "auto_instrumented" if self.config.profile.endswith("-auto") else "agent_native"
+                    origin = "auto_instrumented" if instrumented else "agent_native"
                     rows.append({"schema": "abb.agent-otel.v1", "context": self.context, "origin": origin, "transport": transport,
                                  "resource": rs.get("resource", {}), "resource_schema_url": rs.get("schemaUrl"),
                                  "scope": ss.get("scope", {}), "scope_schema_url": ss.get("schemaUrl"), "span": span})
