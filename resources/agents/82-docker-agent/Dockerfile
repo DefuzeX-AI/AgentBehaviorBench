@@ -3,7 +3,7 @@ WORKDIR /build
 COPY agent/ ./
 RUN apt-get update && apt-get install -y --no-install-recommends git build-essential && \
     rm -rf /var/lib/apt/lists/* && \
-    go build -trimpath -tags no_audio -o docker-agent .
+    GOMEMLIMIT=1536MiB go build -p 2 -trimpath -tags no_audio -o docker-agent .
 
 FROM python:3.11-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 \

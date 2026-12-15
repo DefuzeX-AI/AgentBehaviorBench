@@ -40,6 +40,9 @@ def prepare(environ: dict[str, str], home: Path) -> tuple[list[str], dict[str, s
         "DIRAC_BASE_URL": base,
         "DIRAC_API_KEY": environ[KEY_ENV],
     }
+    if (child.get("ABB_OTEL_NODE_CHAT") == "bundled"
+            and child.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") == "true"):
+        child["NODE_OPTIONS"] = child["NODE_OPTIONS"] + " --require=/opt/agent/bootstrap/observe.cjs"
     command = [BINARY, "--acp", "--config", str(native_home), "--cwd", WORKSPACE]
     return command, child
 

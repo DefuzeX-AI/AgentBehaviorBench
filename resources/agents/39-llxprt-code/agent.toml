@@ -55,6 +55,11 @@ trust_plugin = "pem-env"
 network_config = "network/rules.toml"
 tool_routes = []
 
+# The ACP build emits metrics and log records to its local file. Derive the
+# replay from the provider exchange and ACP events while archiving that file.
+[atif]
+source = "acp_wire"
+
 [otel]
 profile = "file-export"
 file = "llxprt.jsonl"

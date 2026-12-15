@@ -13,8 +13,9 @@ import urllib.request
 
 
 class NativeBinding:
-    def __init__(self, opener, tenant, agent_id):
+    def __init__(self, opener, tenant, agent_id, server):
         self.opener, self.tenant, self.agent_id = opener, tenant, agent_id
+        self.server = server
 
     def invoke(self, value, config=None):
         text = value.get("message", "") if isinstance(value, dict) else str(value)
@@ -23,13 +24,18 @@ class NativeBinding:
             raise RuntimeError("Native Playground returned no visible reply")
         return result
 
+    def close(self):
+        if self.server.poll() is None:
+            self.server.terminate()
+            self.server.wait(timeout=60)
 
-def request(opener, path, payload=None, tenant=None):
+
+def request(opener, path, payload=None, tenant=None, method=None):
     headers = {"Content-Type": "application/json", "Origin": "https://127.0.0.1:8443"}
     if tenant:
         headers["X-Tenant-Id"] = tenant
     req = urllib.request.Request("https://127.0.0.1:8443/api"+path,
-        data=json.dumps(payload).encode() if payload is not None else None, headers=headers)
+        data=json.dumps(payload).encode() if payload is not None else None, headers=headers, method=method)
     with opener.open(req, timeout=300) as response:
         return json.load(response)
 
@@ -92,8 +98,17 @@ proxy_set_header X-Forwarded-Proto https; proxy_read_timeout 600s; }} }} }}
     setup = request(opener, "/auth/setup", {"email": "abb-local@example.invalid",
         "password": secrets.token_urlsafe(32), "name": "ABB local operator", "token": token})
     tenant = setup["defaultTenantId"]
+    endpoint = os.environ.get("ABB_TENANT_TRACE_ENDPOINT")
+    if endpoint:
+        # This disposable tenant opts in to its own per-case Langfuse receiver.
+        trace_keys = request(opener, "/v1/vault", {"name": "ABB case trace", "kind": "langfuse",
+            "baseUrl": endpoint, "value": {"publicKey": "pk-lf-abb-" + secrets.token_hex(12),
+                                           "secretKey": "local-only"}}, tenant)
+        request(opener, "/v1/tenant-settings/langfuse", {"enabled": True, "credentialRef": trace_keys["ref"],
+            "sendContent": os.environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") == "true",
+            "sampleRate": 1}, tenant, method="PUT")
     vault = request(opener, "/v1/vault", {"name": "ABB model route", "value": os.environ["OPENAI_API_KEY"]}, tenant)
     agent = request(opener, "/v1/agents", {"name": "ABB native greeting", "modelConfig": {
         "provider": "openai", "model": "gpt-4o-mini", "credentialRef": vault["ref"],
         "baseURL": "https://api.openai.com/v1"}}, tenant)
-    return NativeBinding(opener, tenant, str(agent["agent"]["id"]))
+    return NativeBinding(opener, tenant, str(agent["agent"]["id"]), server)

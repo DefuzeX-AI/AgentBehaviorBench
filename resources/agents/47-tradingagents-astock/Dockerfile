@@ -9,7 +9,7 @@ WORKDIR /opt/agent
 
 COPY agent/ ./agent/
 # Package metadata pulls langgraph, mootdx (A-share TCP), langchain-*, etc.
-RUN python -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple --no-cache-dir ./agent 'opentelemetry-sdk>=1.30,<2' \
+RUN python -m pip install -i https://pypi.org/simple --no-cache-dir ./agent 'opentelemetry-sdk>=1.30,<2' \
     && useradd --create-home --uid 10001 agent
 
 COPY .abb-runtime/ /opt/abb-runtime/

@@ -53,5 +53,10 @@ tool_routes = []
 # Model credentials and exact routes use the shared runtime default.
 
 [otel]
-profile = "unconfigured"
-reason = "No validated automatic or native trace profile for this executable."
+profile = "python-auto"
+
+[otel.enable_env]
+# Retain the SDK's input/output fields when a tool-rich prompt exceeds
+# OpenTelemetry's default limit of 128 attributes.
+OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT = "2048"
+OTEL_BSP_SCHEDULE_DELAY = "200"

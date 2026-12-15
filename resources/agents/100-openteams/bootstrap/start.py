@@ -7,11 +7,14 @@ for key in ('ABB_AGENT_MODEL', 'ABB_AGENT_MODEL_BASE_URL', 'ABB_AGENT_MODEL_API_
     if not os.environ.get(key):
         raise RuntimeError(f'Missing runtime setting: {key}')
 model = os.environ['ABB_AGENT_MODEL']
+capture = (os.environ.get('ABB_OTEL_PROFILE') == 'node-auto'
+           and os.environ.get('OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT') == 'true')
 directory = Path.home()/'.config/openteams-cli'
 directory.mkdir(parents=True, exist_ok=True)
 path = directory/'openteams.json'
 path.write_text(json.dumps({
     'model': f'abb/{model}',
+    'experimental': {'openTelemetry': capture},
     'provider': {'abb': {
         'npm': '@ai-sdk/openai-compatible', 'name': 'ABB runtime model',
         'options': {'baseURL': os.environ['ABB_AGENT_MODEL_BASE_URL'],
@@ -26,5 +29,6 @@ os.environ['OPENTEAMS_CONFIG'] = str(path)
 os.environ['OPENTEAMS_DISABLE_AUTOUPDATE'] = '1'
 os.environ['OPENTEAMS_DISABLE_MODELS_FETCH'] = '1'
 os.chdir('/opt/agent/agent/openteams-cli/packages/openteams-cli')
-os.execvp('bun', ['bun', 'run', '--conditions=browser',
-    '/opt/agent/agent/openteams-cli/packages/openteams-cli/src/index.ts', 'acp', '--cwd', '/workspace'])
+entry = ('/opt/agent/bootstrap/observed-cli.ts' if capture else
+         '/opt/agent/agent/openteams-cli/packages/openteams-cli/src/index.ts')
+os.execvp('bun', ['bun', 'run', '--conditions=browser', entry, 'acp', '--cwd', '/workspace'])

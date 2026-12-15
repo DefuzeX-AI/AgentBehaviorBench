@@ -1,15 +1,18 @@
 """Use native local signup, conversation submission and durable reply polling."""
 import asyncio
 import json
+import os
 import runpy
 import secrets
+import subprocess
 import time
 import uuid
 
 
 class NativeGaia:
-    def __init__(self, processes):
-        self.processes = processes
+    def __init__(self, infrastructure, services):
+        self.infrastructure = infrastructure
+        self.services = services
 
     def invoke(self, value, config=None):
         return asyncio.run(self.ainvoke(value, config))
@@ -36,6 +39,12 @@ class NativeGaia:
                     for item in state.get("items", []):
                         if item.get("kind") == "reply" and item.get("outcome"):
                             if item["outcome"] == "answered" and any(item.get("bubbles", [])):
+                                # The durable reply can precede the last graph callbacks.
+                                # The native processes export one span per HTTP request.
+                                # Allow their background exporters a final poll interval
+                                # before SIGTERM. Only received spans count as evidence.
+                                if os.environ.get("ABB_GAIA_TRACE_ENDPOINT"):
+                                    await asyncio.sleep(1)
                                 return state
                             if item["outcome"] in ("failed", "stopped"):
                                 raise RuntimeError(json.dumps(item, ensure_ascii=False))
@@ -44,11 +53,22 @@ class NativeGaia:
                     await asyncio.sleep(1)
                 raise RuntimeError("Native GAIA produced no completed reply before the deadline")
         finally:
-            for process in reversed(self.processes):
+            # GAIA commits the reply before the end-graph hooks finish. The API
+            # and worker have native shutdown hooks that drain outstanding work.
+            for process in self.services:
+                if process.poll() is None:
+                    process.terminate()
+            for process in self.services:
+                try:
+                    await asyncio.to_thread(process.wait, timeout=40)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    await asyncio.to_thread(process.wait)
+            for process in reversed(self.infrastructure):
                 if process.poll() is None:
                     process.terminate()
 
 
 def create_graph():
     deploy = runpy.run_path("/opt/agent/bootstrap/start.py")
-    return NativeGaia(deploy["start_deployment"]())
+    return NativeGaia(*deploy["start_deployment"]())

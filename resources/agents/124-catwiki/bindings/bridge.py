@@ -20,9 +20,12 @@ def create_graph():
                 await setup_checkpointer_tables()
                 async with get_checkpointer() as cp:
                     graph=create_agent_graph(checkpointer=cp,model=model)
+                    cfg = dict(config or {})
+                    cfg["configurable"] = {**cfg.get("configurable", {}), "thread_id": uuid4().hex,
+                                           "site_id": None, "tenant_id": None}
                     result=await graph.ainvoke({"messages":[HumanMessage(content=text)],"site_id":None,
                         "iteration_count":0,"consecutive_empty_count":0,"source_offset":0,"seen_tool_hashes":[]},
-                        {"configurable":{"thread_id":uuid4().hex,"site_id":None,"tenant_id":None}})
+                        cfg)
                 messages=result.get("messages",[])
                 if not messages or messages[-1].type!="ai" or not messages[-1].content:
                     raise RuntimeError("Native RAG graph returned no assistant answer")

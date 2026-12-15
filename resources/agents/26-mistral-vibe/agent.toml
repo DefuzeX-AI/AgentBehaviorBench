@@ -55,5 +55,13 @@ trust_plugin = "pem-env"
 network_config = "network/rules.toml"
 tool_routes = []
 
+# The local unified harness uses its own generic HTTP client for completions.
+# Keep the native ACP spans and use the recorded exchange for model messages.
+[atif]
+source = "acp_wire"
+
 [otel]
 profile = "native-otlp"
+
+[otel.enable_env]
+OTEL_BSP_SCHEDULE_DELAY = "200"

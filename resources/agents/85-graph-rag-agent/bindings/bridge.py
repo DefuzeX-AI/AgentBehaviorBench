@@ -8,6 +8,8 @@ class NativeBinding:
         text = value.get("message", "") if isinstance(value, dict) else str(value)
         agent = NaiveRagAgent()
         try:
+            if config and config.get("callbacks"):
+                agent.graph = agent.graph.with_config(callbacks=config["callbacks"], metadata=config.get("metadata", {}))
             result = agent.ask_with_trace(text, thread_id=uuid.uuid4().hex)
             errors = [event for event in result.get("execution_log", []) if event.get("node") == "error"]
             if errors:

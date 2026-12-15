@@ -4,6 +4,9 @@ agent_id = "deepagentsjs"
 display_name = "deepagentsjs ACP stdio server"
 framework = "acp"
 
+[otel]
+profile = "node-auto"
+
 [evaluation]
 replay_safe = false
 
@@ -12,6 +15,7 @@ repository = "https://github.com/langchain-ai/deepagentsjs"
 revision = "cc136b0ef58f326066b018e18a2ed95e12b3f4a9"
 downloaded_on = "2026-11-22"
 method = "git"
+copy_file_links = true
 
 [runtime]
 type = "docker"
@@ -32,6 +36,10 @@ transport = "stdio"
 command = ["python", "/opt/agent/bootstrap/start.py"]
 cwd = "/workspace"
 permission_policy = "allow_once"
+
+[atif]
+source = "deepagents_js"
+adapters = ["deepagents"]
 
 [llm_interception]
 trust_plugin = "pem-env"

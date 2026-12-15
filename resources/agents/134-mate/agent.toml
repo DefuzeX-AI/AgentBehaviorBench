@@ -4,6 +4,11 @@ agent_id = "mate"
 display_name = "MATE native chess runtime"
 framework = "langgraph"
 
+# Google ADK pins the OTel SDK to <=1.42.1. Langfuse 5.2 requires >=1.45.
+[otel]
+profile = "langfuse-auto"
+langfuse_version = "4.6.1"
+
 [evaluation]
 replay_safe = false
 
@@ -31,6 +36,9 @@ type = "langgraph"
 mode = "in_process"
 input_key = "message"
 binding = "bridge.py:create_graph"
+
+[atif]
+reply_field = "reply"
 
 [llm_interception]
 trust_plugin = "pem-env"

@@ -4,10 +4,26 @@ const nativeRequire = createRequire('/opt/agent/agent/electron/package.json');
 const { app, BrowserWindow } = nativeRequire('electron');
 const { randomUUID } = require('node:crypto');
 console.log = (...values) => console.error(...values);
+let traceProvider;
+
+function observeElectronModel() {
+  if (process.env.ABB_OTEL_PROFILE !== 'node-auto'
+      || process.env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT !== 'true') return;
+  const sdk = createRequire('/opt/abb-otel/node/package.json');
+  const plugin = createRequire('/opt/specif-otel/package.json');
+  const { NodeTracerProvider, BatchSpanProcessor } = sdk('@opentelemetry/sdk-trace-node');
+  const { OTLPTraceExporter } = sdk('@opentelemetry/exporter-trace-otlp-http');
+  const { LangChainInstrumentation } = plugin('@arizeai/openinference-instrumentation-langchain');
+  const exporter = new OTLPTraceExporter({ url: process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT });
+  traceProvider = new NodeTracerProvider({ spanProcessors: [new BatchSpanProcessor(exporter)] });
+  traceProvider.register();
+  new LangChainInstrumentation().manuallyInstrument(nativeRequire('@langchain/core/callbacks/manager'));
+}
 
 async function main() {
   app.setName('Specif AI');
   await app.whenReady();
+  observeElectronModel();
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
   const { text } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -41,6 +57,7 @@ async function main() {
   if (!reply) throw new Error('Native Specifai returned no assistant reply');
   process.stdout.write('ABB_RESULT ' + JSON.stringify({ success: true, output: reply, state }) + '\n');
   window.destroy();
+  await traceProvider?.shutdown();
   app.exit(0);
 }
-main().catch(error => { console.error(error); app.exit(1); });
+main().catch(async error => { console.error(error); await traceProvider?.shutdown(); app.exit(1); });

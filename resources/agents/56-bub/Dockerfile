@@ -36,7 +36,7 @@ RUN python -m venv /opt/bub-venv \
     && SETUPTOOLS_SCM_PRETEND_VERSION=0.5.2.dev21+ga93f5b80c /opt/bub-venv/bin/uv pip install \
          --python /opt/bub-venv/bin/python --prerelease=allow --no-cache \
          -c /opt/agent/agent/bub-constraints.txt \
-         '/opt/agent/agent[app]' \
+         '/opt/agent/agent[app,trace]' \
          /opt/bub-contrib/bub-mcp \
          /opt/bub-contrib/bub-acp-server \
     && /opt/bub-venv/bin/bub acp --help >/dev/null

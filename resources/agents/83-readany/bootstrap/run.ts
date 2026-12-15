@@ -4,6 +4,14 @@ let request = "";
 for await (const chunk of process.stdin) request += chunk.toString();
 const input = JSON.parse(request);
 const core = "/opt/agent/agent/packages/core/src";
+if (process.env.ABB_OTEL_PROFILE === "node-auto" && process.env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT === "true") {
+  const { createRequire } = await import("node:module");
+  const plugin = createRequire("/opt/abb-readany-otel/package.json");
+  const { LangChainInstrumentation } = plugin("@arizeai/openinference-instrumentation-langchain");
+  // The pinned application imports the ESM callback manager from its pnpm workspace.
+  const manager = await import("/opt/agent/agent/node_modules/@langchain/core/dist/callbacks/manager.js");
+  new LangChainInstrumentation().manuallyInstrument(manager);
+}
 const { setPlatformService } = await import(`${core}/services/platform.ts`);
 const { createNodePlatformService } = await import("/opt/agent/agent/packages/cli/src/platform/node-platform.ts");
 const platform = createNodePlatformService(process.env);

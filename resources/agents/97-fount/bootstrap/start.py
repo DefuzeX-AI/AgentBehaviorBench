@@ -21,7 +21,7 @@ os.environ['FOUNT_CHAR'] = 'ZL-31'
 config = json.loads((root/'default/config.json').read_text())
 config['listen'] = '127.0.0.1'
 (root/'data/config.json').write_text(json.dumps(config))
-server = subprocess.Popen(['deno', 'run', '-A', 'src/server/index.mjs'],
+server = subprocess.Popen(['deno', 'run', '-A', '--preload', '/opt/agent/bootstrap/native-auth.mjs', 'src/server/index.mjs'],
                           cwd=root, stdout=sys.stderr, stderr=sys.stderr)
 try:
     with httpx.Client(base_url=os.environ['FOUNT_URL'], trust_env=False, timeout=180) as client:

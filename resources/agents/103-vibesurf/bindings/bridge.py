@@ -11,6 +11,7 @@ for variable in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "
 
 class NativeBinding:
     async def ainvoke(self, value, config=None, **kwargs):
+        from langchain_core.runnables.config import set_config_context
         from vibe_surf.agents.vibe_surf_agent import VibeSurfAgent
         from vibe_surf.browser.agen_browser_profile import AgentBrowserProfile
         from vibe_surf.browser.agent_browser_session import AgentBrowserSession
@@ -30,7 +31,12 @@ class NativeBinding:
                                       api_key=os.environ['OPENAI_API_KEY'])
             agent = VibeSurfAgent(llm=llm, browser_manager=manager, tools=tools,
                                   workspace_dir='/workspace')
-            reply = await agent.run(text)
+            if config and config.get('callbacks'):
+                # VibeSurf makes direct OpenAI SDK requests inside the graph.
+                # Its LangChain node callbacks alone cannot observe those requests.
+                import langfuse.openai
+            with set_config_context(config or {}) as ctx:
+                reply = await ctx.run(asyncio.create_task, agent.run(text))
             errors = [e for e in agent.activity_logs if e.get('agent_status') == 'error']
             if errors or not reply or reply.startswith('# Task Execution Failed'):
                 raise RuntimeError(f'Native VibeSurf workflow failed: {reply}; {errors}')

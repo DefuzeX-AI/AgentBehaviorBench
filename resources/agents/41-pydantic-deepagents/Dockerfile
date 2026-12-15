@@ -6,6 +6,10 @@ COPY agent/ ./agent/
 # bootstrap/bridge.py uses the 0.12 ACP helpers (start_tool_call, ...). pydantic-deep[acp] only asks for
 # >=0.8.0, so the Agent venv resolved 1.1.0, which no longer exports them, and the server exited at import.
 RUN --mount=type=cache,target=/root/.cache/pip export PIP_CACHE_DIR=/root/.cache/pip && /opt/agent-venv/bin/python -m pip install -r agent/requirements.txt 'agent-client-protocol==0.12.1' && python -m pip install 'agent-client-protocol==0.12.1' 'opentelemetry-sdk>=1.30,<2' 'jsonschema>=4.23,<5' 'python-dotenv>=1,<2' && useradd --create-home --uid 10001 agent && mkdir -p /home/agent/workspace && chown -R agent:agent /home/agent
+# The PydanticAI Agent and its exporter must share the process-local provider.
+RUN --mount=type=cache,target=/root/.cache/pip /opt/agent-venv/bin/python -m pip freeze --exclude-editable | sed '/ @ /d' > /tmp/pydantic-pins \
+    && /opt/agent-venv/bin/python -m pip install -c /tmp/pydantic-pins \
+       opentelemetry-exporter-otlp-proto-http==1.46.1
 COPY .abb-runtime/ /opt/abb-runtime/
 COPY agent.toml ./
 COPY network/ ./network/

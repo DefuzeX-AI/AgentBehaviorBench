@@ -4,6 +4,10 @@ agent_id = "wharttest"
 display_name = "WHartTest native Agent Loop"
 framework = "langgraph"
 
+[otel]
+profile = "langfuse-auto"
+endpoint_env = "ABB_WHARTTEST_TRACE_ENDPOINT"
+
 [evaluation]
 replay_safe = false
 
@@ -17,6 +21,10 @@ method = "git"
 type = "docker"
 execution = "oneshot"
 timeout_sec = 300
+
+# Django, the ASGI server, the Celery worker and PostgreSQL share this container.
+[runtime.resources]
+memory = "4g"
 
 [build]
 context = "."

@@ -16,6 +16,10 @@ RUN uv pip install --system --require-hashes -r requirements.lock \
     && useradd --create-home --uid 10001 agent && mkdir /workspace \
     && chown -R agent:agent /opt/agent/agent /workspace /home/agent
 FROM dependencies
+# The tracing callback imports the langchain distribution. Preserve the
+# application's locked versions of langchain-core, LangGraph and Google ADK.
+RUN python -m pip list --format=freeze > /tmp/mate-locked.txt \
+    && python -m pip install --no-cache-dir -c /tmp/mate-locked.txt 'langchain>=1.2,<2'
 WORKDIR /opt/agent
 COPY .abb-runtime/ /opt/abb-runtime/
 COPY bindings/ ./bindings/

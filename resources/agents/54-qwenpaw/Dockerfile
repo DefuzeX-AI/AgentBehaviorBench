@@ -32,6 +32,9 @@ RUN python -m venv /opt/qwenpaw-venv \
     && mkdir -p /workspace/project \
     && chown -R agent:agent /workspace
 
+# The upstream ACP workspace loads its Langfuse hooks from this interpreter.
+RUN /opt/qwenpaw-venv/bin/pip install --no-cache-dir 'langfuse==5.3.0'
+
 COPY .abb-runtime/ /opt/abb-runtime/
 COPY agent.toml ./agent.toml
 

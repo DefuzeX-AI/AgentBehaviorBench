@@ -10,12 +10,19 @@ class NativeBinding:
     async def ainvoke(self, value, config=None, **kwargs):
         import httpx
         import uvicorn
+        from langchain_core.runnables.config import set_config_context
         from onemancompany.main import app
         from onemancompany.core.vessel import employee_manager
         from onemancompany.core.config import EA_ID
 
         text = value['message'] if isinstance(value, dict) else value
-        server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=8000, log_level='warning'))
+        async def observed_app(scope, receive, send):
+            if scope['type'] == 'http' and scope['path'] == '/api/oneonone/chat':
+                with set_config_context(config or {}) as ctx:
+                    return await ctx.run(asyncio.create_task, app(scope, receive, send))
+            return await app(scope, receive, send)
+
+        server = uvicorn.Server(uvicorn.Config(observed_app, host='127.0.0.1', port=8000, log_level='warning'))
         task = asyncio.create_task(server.serve())
         try:
             for _ in range(180):

@@ -26,6 +26,11 @@ RUN python -m pip install --no-cache-dir 'uv==0.11.15' \
     && mkdir -p /home/agent/workspace \
     && chown -R agent:agent /home/agent
 COPY .abb-runtime/ /opt/abb-runtime/
+# ACP runs under /opt/mini-agent rather than the worker's interpreter.
+RUN /opt/mini-agent/bin/python -m pip freeze --exclude-editable | sed '/ @ file:/d' > /tmp/mini-agent-pins \
+    && /opt/mini-agent/bin/python -m pip install --no-cache-dir -c /tmp/mini-agent-pins \
+       opentelemetry-distro==0.66b2 opentelemetry-exporter-otlp-proto-http==1.45.2 \
+       openinference-instrumentation-openai==0.1.78
 COPY agent.toml ./
 COPY network/ ./network/
 COPY bootstrap/ ./bootstrap/

@@ -8,6 +8,7 @@ RUN pip install --no-cache-dir '.[web]' \
     && pip install --no-cache-dir 'jsonschema>=4.23,<5' opentelemetry-sdk \
     && useradd --create-home --uid 10001 agent && mkdir /workspace && chown agent:agent /workspace /home/agent
 FROM dependencies
+RUN pip install --no-cache-dir openinference-instrumentation-openai==0.1.78
 WORKDIR /opt/agent
 COPY .abb-runtime/ /opt/abb-runtime/
 COPY bootstrap/ ./bootstrap/

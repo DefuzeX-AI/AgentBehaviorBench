@@ -46,7 +46,10 @@ ProjectMember.objects.get_or_create(project=project, user=user, defaults={"role"
 LLMConfig.objects.create(config_name="ABB model", provider="openai_compatible", name="gpt-4o-mini",
     api_url="https://api.openai.com/v1", api_key=os.environ["OPENAI_API_KEY"], is_active=True)
 log = (state/"asgi.log").open("w")
-server = subprocess.Popen([sys.executable, "-m", "uvicorn", "wharttest_django.asgi:application",
+app = ["wharttest_django.asgi:application"]
+if os.environ.get("ABB_WHARTTEST_TRACE_ENDPOINT"):
+    app = ["--app-dir", "/opt/agent/bootstrap", "observed_server:application"]
+server = subprocess.Popen([sys.executable, "-m", "uvicorn", *app,
     "--host", "127.0.0.1", "--port", "8000"], stdout=log, stderr=log)
 celery_log = (state/"celery.log").open("w")
 celery = subprocess.Popen([sys.executable, "-m", "celery", "-A", "wharttest_django", "worker",

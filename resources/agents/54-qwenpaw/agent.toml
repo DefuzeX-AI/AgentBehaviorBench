@@ -55,5 +55,11 @@ routes = []
 tool_routes = []
 
 [otel]
-profile = "unconfigured"
-reason = "No validated automatic or native trace profile for this executable."
+profile = "native-otlp"
+endpoint_env = "LANGFUSE_BASE_URL"
+
+[otel.enable_env]
+LANGFUSE_PUBLIC_KEY = "pk-lf-abb-qwenpaw"
+LANGFUSE_SECRET_KEY = "sk-lf-local-collector"
+LANGFUSE_OTEL_TRACES_EXPORT_PATH = "/v1/traces"
+LANGFUSE_FLUSH_AT = "1"

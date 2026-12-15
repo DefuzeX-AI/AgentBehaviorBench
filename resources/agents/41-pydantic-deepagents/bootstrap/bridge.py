@@ -114,7 +114,7 @@ class DeepAgentBridge(Agent):
             # Match the upstream callable-factory lifecycle: fresh Agent/workspace
             # per prompt, native deps and native message history per session.
             agent = self.agent_factory(session.context)
-            result = await agent.run(text, deps=session.deps,
+            result = await agent.run(text, deps=session.deps, conversation_id=session_id,
                 message_history=session.history, workspace=self.workspace_factory(session.context.cwd),
                 event_stream_handler=observe)
             if not isinstance(result.output, str):

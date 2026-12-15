@@ -12,7 +12,7 @@ def create_graph():
         async def ainvoke(self,inputs,config=None):
             text=inputs["message"]
             if not isinstance(text,str) or not text.strip():raise ValueError("Nonempty text required")
-            answer=await agent.run(text)
+            answer=await agent.run(text,config=config)
             if not getattr(answer,"content",None):raise RuntimeError("Native ChemGraph produced no answer")
             return {"messages":[answer]}
         def invoke(self,inputs,config=None):return asyncio.run(self.ainvoke(inputs,config))

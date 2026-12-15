@@ -19,7 +19,7 @@ class NativeBinding:
         client = ClientSettings(ll_model=LLModelSettings(provider="openai", id="gpt-4o-mini"))
         spec = build_llm_only_agentspec(client, require_factory_text("optimizer_basic-default"))
         graph = await load_langgraph_component(spec, checkpointer=MemorySaver(), auth_profile=client.oci.auth_profile)
-        session = AgentGraphSession(graph)
+        session = AgentGraphSession(graph.with_config(config) if config else graph)
         text = value.get("message", "") if isinstance(value, dict) else str(value)
         reply = await session.chat(text)
         if not isinstance(reply, str) or not reply.strip():

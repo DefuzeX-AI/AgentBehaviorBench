@@ -59,5 +59,10 @@ tool_routes = []
 # Model credentials and exact routes use the shared runtime default.
 
 [otel]
-profile = "unconfigured"
-reason = "No validated automatic or native trace profile for this executable."
+profile = "python-auto"
+
+[otel.enable_env]
+# OpenInference includes message/tool fields per turn. The default 128-field
+# span limit evicted this CLI's input.value and output.value on longer turns.
+OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT = "2048"
+OTEL_BSP_SCHEDULE_DELAY = "200"

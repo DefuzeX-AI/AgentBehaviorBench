@@ -26,7 +26,9 @@ Native contract (source under ``agent/`` is unchanged):
    ``.ra-aid/``), as consecutive CLI runs in one project would.
 
 4. **Configuration.** ``main()`` has no config parameter and builds its own
-   LangGraph config; ABB's config is applied with ``set_config_context``.
+   LangGraph config. The invocation context carries ABB's metadata. The native
+   Ciayn backend replaces the callback list at model invocation, so configure
+   hooks also attach the active observers to those callback managers.
 
 5. **Process start (environment workaround).** ``ra_aid/proc/interactive.py``
    starts every shell command with ``subprocess.Popen(..., preexec_fn=os.setsid)``.
@@ -53,11 +55,34 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Mapping
+from contextvars import ContextVar
+from functools import cache
 from pathlib import Path
 
 SOURCE_ROOT = Path(__file__).resolve().parents[1] / "agent"
 BASE_ARGS = ["--cowboy-mode", "--provider", "deepseek", "--model", "deepseek-chat"]
 MAX_LISTED_FILES = 200
+
+
+@cache
+def _observer_slot(index):
+    from langchain_core.tracers.context import register_configure_hook
+
+    slot = ContextVar(f"abb_ra_aid_observer_{index}", default=None)
+    register_configure_hook(slot, inheritable=True)
+    return slot
+
+
+@contextlib.contextmanager
+def _model_observers(config):
+    callbacks = (config or {}).get("callbacks") or ()
+    if not isinstance(callbacks, (list, tuple)):
+        callbacks = callbacks.inheritable_handlers
+    with contextlib.ExitStack() as active:
+        for index, handler in enumerate(callbacks):
+            slot = _observer_slot(index)
+            active.callback(slot.reset, slot.set(handler))
+        yield
 
 
 def _text(value) -> str:
@@ -129,7 +154,7 @@ class RaAidRun:
         os.chdir(self._workspace)
         try:
             with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
-                with set_config_context(dict(config or {})) as ctx:
+                with _model_observers(config), set_config_context(dict(config or {})) as ctx:
                     try:
                         ctx.run(main)
                     except SystemExit as exc:

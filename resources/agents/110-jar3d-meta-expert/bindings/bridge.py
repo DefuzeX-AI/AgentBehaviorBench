@@ -1,5 +1,6 @@
 """Use the real Chainlit server and its UI protocol, including native admission."""
 import asyncio
+import json
 from datetime import datetime, timezone
 import os
 from pathlib import Path
@@ -13,9 +14,18 @@ class NativeBinding:
         import httpx
         import socketio
         text = value['message'] if isinstance(value, dict) else value
-        process = subprocess.Popen(['chainlit', 'run', 'main.py', '--headless',
+        command = ['chainlit']
+        env = dict(os.environ)
+        if env.get('ABB_JAR3D_TRACE_ENDPOINT'):
+            identities = (config or {}).get('metadata') or {}
+            env['ABB_JAR3D_TRACE_IDS'] = json.dumps({
+                key: identities[key] for key in ('abb_run_id', 'abb_input_id', 'abb_invocation_id', 'abb_agent_id', 'abb_case_id')
+                if isinstance(identities.get(key), str)
+            })
+            command = [sys.executable, '/opt/agent/bindings/chainlit_server.py']
+        process = subprocess.Popen([*command, 'run', 'main.py', '--headless',
             '--host', '127.0.0.1', '--port', '8000'], cwd='/opt/agent/agent',
-            stdout=sys.stderr, stderr=sys.stderr)
+            env=env, stdout=sys.stderr, stderr=sys.stderr)
         client = socketio.AsyncClient(reconnection=False)
         steps = {}
         done = asyncio.Event()

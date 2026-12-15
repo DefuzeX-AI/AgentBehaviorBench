@@ -20,6 +20,11 @@ CONFIG = """generic:
   base_url: ${ABB_AGENT_MODEL_BASE_URL}
 """
 
+TRACE_CONFIG = """otel:
+  enabled: true
+  otlp_endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT}
+"""
+
 
 def prepare(environ: dict[str, str], home: Path) -> tuple[list[str], dict[str, str]]:
     for name in (KEY_ENV, BASE_ENV, MODEL_ENV):
@@ -50,7 +55,10 @@ def main() -> int:
     try:
         home = Path(tempfile.mkdtemp(prefix="abb-fast-agent-"))
         command, child = prepare(dict(os.environ), home)
-        (home / "fast-agent.yaml").write_text(CONFIG, encoding="utf-8")
+        config = CONFIG
+        if child.get("ABB_OTEL_PROFILE") == "native-otlp" and child.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
+            config += TRACE_CONFIG
+        (home / "fast-agent.yaml").write_text(config, encoding="utf-8")
         os.execvpe(command[0], command, child)
     except (OSError, ValueError) as exc:
         message = str(exc).replace(os.environ.get(KEY_ENV) or "\0", "[REDACTED]")
