@@ -55,7 +55,8 @@ def test_actual_exporters(tmp_path, transport):
     assert json.loads((tmp_path / "status.json").read_text())["span_count"] == 1
 
 
-def test_chunked_node_exporter_request(tmp_path):
+@pytest.mark.parametrize("path", ["/v1/traces", "/api/public/otel/v1/traces"])
+def test_chunked_node_exporter_request(tmp_path, path):
     from http.client import HTTPConnection
     from urllib.parse import urlsplit
     session = create_session(CaptureConfig("native-otlp"), tmp_path, "node")
@@ -65,7 +66,7 @@ def test_chunked_node_exporter_request(tmp_path):
         span = {"name": "read", "traceId": "12" * 16, "spanId": "34" * 8}
         batch = {"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]}
         body = gzip.compress(json.dumps(batch).encode())
-        client.request("POST", "/v1/traces", iter([body[:10], body[10:]]),
+        client.request("POST", path, iter([body[:10], body[10:]]),
                        {"Content-Type": "application/json", "Content-Encoding": "gzip"}, encode_chunked=True)
         assert client.getresponse().status == 200
     finally:

@@ -91,7 +91,7 @@ class Receiver:
         else:
             class Handler(BaseHTTPRequestHandler):
                 def do_POST(self):
-                    if self.path != "/v1/traces":
+                    if self.path not in ("/v1/traces", "/api/public/otel/v1/traces"):
                         self.send_error(404)
                         return
                     source = None

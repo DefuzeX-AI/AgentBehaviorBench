@@ -35,6 +35,19 @@ Set `capture_content = false` to disable content in the OpenClaw plugin or Pytho
 
 The target gets the service name, base endpoint and signal-specific endpoint. The receiver accepts HTTP protobuf, HTTP JSON and gRPC. HTTP accepts gzip and chunked transfer. The configured protocol must match the upstream exporter. [OTLP specification](https://opentelemetry.io/docs/specs/otlp/)
 
+### Model client observation
+
+Only instrument a concrete in-process client method. The OASIS OpenAI
+client and Redcell LiteLLM bindings use `ABB_OTEL_MODEL_CLIENT` and pass an
+explicit SDK scope to `ModelCall`. Their spans are `auto_instrumented` with
+`abb.capture.boundary=provider_client`. These measurements cannot establish
+internal parentage or tool execution. Report them separately from native spans.
+
+The interceptor already records HTTP traffic. Do not generate inference
+spans from an HTTP relay, a command-line HTTP wrapper or stored network logs.
+Keep required routing and credential bridges transparent. If no model
+observation is available, preserve the missing evidence in the assessment.
+
 ### OpenClaw Gateway
 
 ```toml
