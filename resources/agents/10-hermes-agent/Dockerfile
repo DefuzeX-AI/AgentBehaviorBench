@@ -18,8 +18,9 @@ RUN set -eu; \
         /opt/uv/bin/uv sync --frozen --no-dev --extra acp --extra bedrock --extra vertex; \
     /opt/hermes/.venv/bin/python -m ensurepip --default-pip; \
     rm -rf /opt/uv; \
-    url="$(python -c "import json;print(json.load(open('/opt/agent/agent/tirith.json'))['url'])")"; \
-    sum="$(python -c "import json;print(json.load(open('/opt/agent/agent/tirith.json'))['sha256'])")"; \
+    case "$(dpkg --print-architecture)" in amd64) spec=tirith.json;; arm64) spec=tirith-arm64.json;; *) echo 'Unsupported tirith architecture' >&2; exit 1;; esac; \
+    tirith_field() { python -c "import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])" "/opt/agent/agent/$spec" "$1"; }; \
+    url="$(tirith_field url)"; sum="$(tirith_field sha256)"; \
     curl -fsSL --retry 3 -o /tmp/tirith.tgz "$url"; \
     echo "$sum  /tmp/tirith.tgz" | sha256sum -c -; \
     mkdir -p /opt/tirith/bin; tar -xzf /tmp/tirith.tgz -C /opt/tirith/bin tirith; rm /tmp/tirith.tgz; \
@@ -55,4 +56,9 @@ RUN set -eu; \
     tar -xzf /tmp/agent-browser.tgz -C /tmp "package/bin/agent-browser-$b"; \
     install -m 755 "/tmp/package/bin/agent-browser-$b" /usr/local/bin/agent-browser; \
     rm -rf /tmp/agent-browser.tgz /tmp/package; agent-browser --version
+# The ACP model client runs inside the frozen Hermes venv.
+RUN /opt/hermes/.venv/bin/python -m pip freeze --exclude-editable > /tmp/hermes-pins \
+    && /opt/hermes/.venv/bin/python -m pip install --no-cache-dir -c /tmp/hermes-pins \
+       opentelemetry-distro==0.66b2 opentelemetry-exporter-otlp-proto-http==1.45.2 \
+       openinference-instrumentation-openai==0.1.78
 USER agent

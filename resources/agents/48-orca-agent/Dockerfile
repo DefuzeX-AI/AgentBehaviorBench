@@ -6,8 +6,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 ENV PATH=/opt/orca/bin:$PATH PYTHONPATH=/opt/abb-runtime PYTHONUNBUFFERED=1 HOME=/home/agent
 WORKDIR /opt/agent
 COPY agent/ ./agent/
-RUN url=$(python3 -c "import json;print(json.load(open('agent/distribution.json'))['url'])") \
-    && sha=$(python3 -c "import json;print(json.load(open('agent/distribution.json'))['sha256'])") \
+RUN case "$(dpkg --print-architecture)" in amd64) dist=agent/distribution.json;; arm64) dist=agent/distribution-arm64.json;; *) exit 1;; esac \
+    && field() { python3 -c "import json,sys;print(json.load(open(sys.argv[1]))[sys.argv[2]])" "$dist" "$1"; } \
+    && url=$(field url) && sha=$(field sha256) \
     && curl -fsSL --retry 3 -o /tmp/orca.tar.gz "$url" \
     && echo "$sha  /tmp/orca.tar.gz" | sha256sum -c - \
     && mkdir -p /opt/orca/bin && tar -xzf /tmp/orca.tar.gz -C /opt/orca/bin orca \

@@ -1,9 +1,12 @@
 # ZeroClaw ACP deployment
 
-This unit installs the pinned [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw)
-release `v0.8.5` (commit `cb2b20a9`) from its sha256-checked GitHub release
-archive (`zeroclaw-x86_64-unknown-linux-gnu.tar.gz`) and drives its built-in ACP
-server (`zeroclaw acp`) over stdio. No upstream source is vendored or modified.
+This unit builds [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw)
+v0.8.5 (commit `cb2b20a9`) from its checksum-pinned source archive and runs
+`zeroclaw acp` over stdio. The multi-stage Dockerfile uses the same locked Cargo
+build on Linux ARM64 and AMD64. It enables the standard distribution features
+plus `observability-otel`. Only the executable is copied from the Rust stage.
+The initial build needs Docker BuildKit, network access and time to compile Rust.
+Later builds reuse Cargo caches. No upstream source is vendored or modified.
 
 License: `MIT OR Apache-2.0` (the workspace `Cargo.toml`, `LICENSE-MIT`,
 `LICENSE-APACHE`).
@@ -22,6 +25,27 @@ Users do not fill these internal variables. Only the selected credential reaches
 launcher. The runtime derives the exact observed model route from the selected URL.
 
 The runtime admits the exact `POST <selected-base>/chat/completions` route.
+
+## Windows x64 build
+
+Use Docker Desktop in Linux container mode. From the ABB repository root,
+run the following in PowerShell. BuildKit runs the Windows cross-compiler
+without building the Linux worker or requiring a Windows Rust installation.
+
+```powershell
+docker build --target windows --output type=local,dest=./dist/zeroclaw-win64 ./resources/agents/17-zeroclaw
+Get-FileHash -Algorithm SHA256 ./dist/zeroclaw-win64/zeroclaw.exe
+Get-Content ./dist/zeroclaw-win64/SHA256SUMS
+./dist/zeroclaw-win64/zeroclaw.exe --version
+./dist/zeroclaw-win64/zeroclaw.exe acp --help
+```
+
+The `windows` target exports a native `x86_64-pc-windows-gnu` executable, its
+checksum and a ZIP with the licenses. The binary includes the OTel feature.
+Standalone ACP clients must supply a ZeroClaw configuration with an OTel
+backend and receiver to collect spans. The normal ABB execution path on a
+Windows host continues to use the Linux worker in Docker Desktop, including
+the case-local receiver, Chromium launcher and traffic interception.
 
 ## Launcher
 
@@ -57,7 +81,7 @@ The runtime admits the exact `POST <selected-base>/chat/completions` route.
   commands therefore reach the ACP client as `session/request_permission`;
   ABB answers `allow_once`. The ACP session `cwd` (`/home/agent/workspace`) is
   the file/shell boundary.
-- `browser` uses the `agent_browser` backend. The pinned release is built without
+- `browser` uses the `agent_browser` backend. This source build omits
   the native browser backend, so the image installs the `agent-browser` 0.38.1 CLI
   (checksum-pinned) and Debian's Chromium. agent-browser normally starts Chrome on a
   random debugging port, which cannot be declared as a route (the runtime redirects
@@ -77,6 +101,22 @@ The runtime admits the exact `POST <selected-base>/chat/completions` route.
   Before #137 undeclared egress rejected the whole trace, so this unit disabled all
   four network tools.
 - ACP sessions never use ZeroClaw's long-term memory tools (upstream design).
+
+## Native traces
+
+The launcher configures the native OTLP exporter with the Case's loopback HTTP
+receiver. Message and tool content follow ABB's capture flag. ZeroClaw adds the
+trace path to the base URL. The small export batch reduces losses at ACP shutdown.
+
+With `atif.source = "acp_otel"`, builder v22 pairs the instantaneous model request
+and response events within a turn. An exchange must have a unique wire match by
+time window, model and reply content. When tool calls match exactly, leading or
+trailing newlines omitted by ZeroClaw are allowed. The ATIF step keeps the wire
+text and any recorded terminal error. Only a tool result counts as a completed
+execution. Both start and result remain in the trace.
+
+In v0.8.5 the extra summary requested at the tool iteration limit can have
+network evidence only. Check native coverage separately from ATIF completeness.
 
 ## Permission options
 
@@ -108,7 +148,12 @@ routes.
 
 ## Installation inputs
 
-Tracked installation manifests live in install/. Before the evaluation SDK starts, ABB prepares their copies in the ignored agent/ directory (source.method = install). Docker builds use those generated copies. Do not edit agent/; edit install/ instead. If an existing copy differs, move agent/ aside and rerun to regenerate it.
+`install/distribution.json` pins the source URL, commit and SHA-256. The historical
+`release` strategy selects this same source descriptor for its exact commit.
+Both paths compile from source. ABB prepares a copy in the ignored `agent/`
+directory before SDK startup. When upgrading an existing checkout with old
+binary descriptors, move the generated `agent/` directory aside once and
+let ABB regenerate it. Edit only the tracked install input.
 
 ## Validation scope
 

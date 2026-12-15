@@ -32,10 +32,32 @@ def toml_str(value: str) -> str:
     return json.dumps(value)
 
 
+def observability() -> list[str]:
+    if os.environ.get("ABB_OTEL_PROFILE") != "native-otlp":
+        return []
+    endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").rstrip("/")
+    parsed = urlsplit(endpoint)
+    if not parsed.port or endpoint != f"http://127.0.0.1:{parsed.port}":
+        raise ValueError("Expected ABB loopback OTLP endpoint")
+    policy = "full" if os.environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") == "true" else "off"
+    return [
+        "[observability]",
+        'backend = "otel"',
+        f"otel_endpoint = {toml_str(endpoint)}",
+        'otel_service_name = "zeroclaw"',
+        f"otel_genai_content = {toml_str(policy)}",
+        "otel_genai_content_max_chars = 1048576",
+        f"otel_tool_io = {toml_str(policy)}",
+        "otel_tool_io_max_chars = 1048576",
+        "",
+    ]
+
+
 def config_toml(base_url: str, model: str, search_provider: str = "duckduckgo") -> str:
     """ZeroClaw config.toml (schema v3) for one Case; contains no credential."""
     return "\n".join([
         "schema_version = 3",
+        *observability(),
         "",
         "[providers.models.custom.abb]",
         f"uri = {toml_str(base_url)}",
