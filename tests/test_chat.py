@@ -33,13 +33,13 @@ class FakeAgentSession:
         self.closed = True
 
 
-def fake_invoke(fail_on=None):
+def fake_invoke(fail_on=None, failure_status="failed"):
     async def invoke(root, request, output, *, session):
         envelope = json.loads(Path(request).read_text(encoding="utf-8"))
         session.history.append(envelope)
         failed = envelope["input"] == fail_on
         result = {"schema": "abb.result.v1", "run_id": envelope["run_id"], "agent_id": envelope["agent_id"],
-                  "status": "failed" if failed else "succeeded",
+                  "status": failure_status if failed else "succeeded",
                   "output": None if failed else f"reply {len(session.history)}: {envelope['input']}"}
         if failed:
             result.update(error="boom", session_usable=False)
@@ -95,13 +95,13 @@ def test_chat_argv_reuses_the_worker_interpreter(tmp_path):
 class ContainerSession:
     """Runs the real chat worker loop in a thread over the mounted directories."""
 
-    def __init__(self, root, inputs, output, argv, fail_on=None):
+    def __init__(self, root, inputs, output, argv, fail_on=None, failure_status="failed"):
         self.session = FakeAgentSession()
         self.validated = self.closed = False
         session_id = argv[argv.index("--session-id") + 1]
         self.thread = threading.Thread(target=lambda: asyncio.run(worker.serve(
             root, inputs, output, session_id=session_id, session=self.session,
-            invoke=fake_invoke(fail_on), publish=lambda path: None, poll=0.01)), daemon=True)
+            invoke=fake_invoke(fail_on, failure_status), publish=lambda path: None, poll=0.01)), daemon=True)
         self.thread.start()
         self.stdout = self.stderr = ""
 
@@ -125,13 +125,13 @@ class ContainerSession:
         self.closed = True
 
 
-def fake_runtime(started, fail_on=None):
+def fake_runtime(started, fail_on=None, failure_status="failed"):
     def factory(**options):
         def start(agent, *, invocation, argv):
             inputs, output = invocation
             # The interceptor records model traffic from the container's first call.
             options["trace_sink"].record("interceptor_ready")
-            started.append(ContainerSession(agent.path, inputs, output, argv, fail_on))
+            started.append(ContainerSession(agent.path, inputs, output, argv, fail_on, failure_status))
             return started[-1]
         return SimpleNamespace(invocation_timeout=lambda agent: 10, start=start)
     return factory
@@ -199,9 +199,38 @@ def test_chat_without_turns_skips_the_trajectory(tmp_path, patched):
     assert run["atif"]["status"] == "skipped" and run["turns"] == []
 
 
+def test_first_turn_timeout_exports_evidence_without_a_result(tmp_path, patched):
+    session = SimpleNamespace(returncode=None, stdout="", stderr="", close=lambda: None,
+                              trace_checkpoint=lambda: 0)
+    runtime = SimpleNamespace(invocation_timeout=lambda agent: 0, start=lambda *args, **kwargs: session)
+    agent = SimpleNamespace(agent_id="demo", path=unit(tmp_path))
+    chat = host.ChatSession(agent, output=tmp_path / "runs", environ={}, runtime_factory=lambda **kw: runtime)
+    directory = chat.start()
+    with pytest.raises(host.ChatError, match="did not answer turn 1") as error:
+        chat.send("hello")
+    run = chat.close("failed", str(error.value))
+    assert run["turns"] == [{"turn": 1, "status": "failed", "directory": "steps/0001"}]
+    assert run["failed_turns"] == 1 and run["atif"]["status"] == "valid"
+    assert not (directory / "steps/0001/result.json").exists()
+    assert not (directory / "request/turns/end.json").exists()
+
+
 def test_chat_command_is_registered():
     from agentbench.cli.features import FEATURES
     assert "chat" in [feature.name for feature in FEATURES]
+
+
+@pytest.mark.parametrize("status", ["failed", "aborted", "cancelled", "timeout"])
+def test_failed_result_flushes_worker_before_container_cleanup(tmp_path, patched, status):
+    started = []
+    agent = SimpleNamespace(agent_id="demo", path=unit(tmp_path))
+    chat = host.ChatSession(agent, output=tmp_path / "runs", environ={},
+                            runtime_factory=fake_runtime(started, fail_on="bad", failure_status=status), poll=0.01)
+    chat.start()
+    assert chat.send("bad")["status"] == status
+    run = chat.close("failed", "original failure")
+    assert run["status"] == "failed" and run["error"] == "original failure"
+    assert run["exit_code"] == 0 and started[0].session.closed and started[0].validated
 
 
 def test_redirected_chat_io_is_utf8_and_a_console_is_left_alone():

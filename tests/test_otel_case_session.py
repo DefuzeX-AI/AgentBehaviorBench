@@ -1,6 +1,64 @@
 import json
+import os
+from unittest.mock import Mock
+
+import pytest
 from agentbench.harness.otel import create_session
 from agentbench.harness.otel.config import CaptureConfig
+
+
+def test_acp_keeps_protocol_events_when_child_exports_langfuse(tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+    from agentbench.runtime.agentcontainer.worker import execute
+
+    root, output, request = tmp_path / "unit", tmp_path / "result", tmp_path / "request.json"
+    root.mkdir()
+    (root / "agent.toml").write_text('agent_id="fixture"\nframework="acp"\n')
+    request.write_text(json.dumps({"schema": "abb.invocation.v1", "run_id": "turn-1", "agent_id": "fixture",
+                                   "framework": "acp", "input": "Read the example"}))
+
+    class Adapter:
+        async def ainvoke(self, value, *, run_config):
+            for callback in run_config["callbacks"]:
+                callback.on_acp_event("prompt_started", {"session_id": "example", "input": value})
+            return SimpleNamespace(output="Done", raw_output={})
+
+    capture = SimpleNamespace(config=CaptureConfig("langfuse-auto"), handler=None)
+    session = SimpleNamespace(capture=capture, capture_directory=tmp_path / "otel", load=lambda *_: Adapter())
+    assert asyncio.run(execute(root, request, output, session=session)) == 0
+    event = json.loads((output / "acp-events.jsonl").read_text())
+    assert event["event"] == "prompt_started"
+    assert event["data"]["input"] == "Read the example"
+
+
+def test_langfuse_build_version_for_locked_native_sdks():
+    from agentbench.harness.otel.config import parse_config
+    assert parse_config({"framework": "langgraph"}).langfuse_version == "5.2.0"
+    assert parse_config({"framework": "langgraph", "otel": {"langfuse_version": "4.6.1"}}).langfuse_version == "4.6.1"
+    with pytest.raises(ValueError, match="langfuse_version"):
+        parse_config({"otel": {"profile": "native-otlp", "langfuse_version": "4.6.1"}})
+
+
+@pytest.mark.parametrize("endpoint_env", ["", "ABB_CHILD_TRACE_ENDPOINT"])
+def test_langfuse_child_endpoint_is_opt_in_and_restored(tmp_path, monkeypatch, endpoint_env):
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "original")
+    monkeypatch.delenv("ABB_CHILD_TRACE_ENDPOINT", raising=False)
+    monkeypatch.setattr("agentbench.harness.otel.profiles.langfuse.local_client",
+                        lambda *args: (Mock(), Mock()))
+    case = create_session(CaptureConfig("langfuse-auto", endpoint_env=endpoint_env), tmp_path, "agent")
+    try:
+        case.attach(object(), "langgraph", "agent")
+        if endpoint_env:
+            assert os.environ[endpoint_env] == case.receiver.endpoint
+            assert os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] == case.receiver.endpoint
+        else:
+            assert "ABB_CHILD_TRACE_ENDPOINT" not in os.environ
+            assert os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] == "original"
+    finally:
+        case.close()
+    assert "ABB_CHILD_TRACE_ENDPOINT" not in os.environ
+    assert os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] == "original"
 
 
 def test_delayed_export_and_isolated_cases(tmp_path):

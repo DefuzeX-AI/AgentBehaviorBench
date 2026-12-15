@@ -16,6 +16,7 @@ class CaptureConfig:
     reason: str = ""
     file_format: str = "otlp-json"
     capture_content: bool = True
+    langfuse_version: str = "5.2.0"
 
 
 def parse_config(manifest):
@@ -25,6 +26,9 @@ def parse_config(manifest):
     if manifest.get("framework") == "langgraph" and table.get("profile") in (None, "python-auto"):
         table = {**table, "profile": "langfuse-auto"}
     config = CaptureConfig(**table)
+    if "langfuse_version" in table and (config.profile != "langfuse-auto"
+                                         or config.langfuse_version not in ("4.6.1", "5.2.0")):
+        raise ValueError("Unsupported langfuse_version for OTel profile")
     if type(config.capture_content) is not bool:
         raise ValueError("otel.capture_content must be a boolean")
     if config.profile not in PROFILES:

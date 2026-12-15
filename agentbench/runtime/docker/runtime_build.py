@@ -48,7 +48,7 @@ def stage_otel_dependencies(dockerfile, config):
                   f" && HOME=/opt/abb-otel/openclaw openclaw plugins install npm:{spec} --pin --accept-capabilities",
                   "USER root"]
     if profile == "langfuse-auto":
-        lines += ["RUN python -m pip install --no-cache-dir langfuse==5.2.0"]
+        lines += [f"RUN python -m pip install --no-cache-dir langfuse=={config.otel.langfuse_version}"]
     elif profile == "python-auto":
         lines += [f"COPY {base}/python/requirements.txt /opt/abb-otel/python.txt",
                   "RUN python -m pip install --no-cache-dir -r /opt/abb-otel/python.txt"]

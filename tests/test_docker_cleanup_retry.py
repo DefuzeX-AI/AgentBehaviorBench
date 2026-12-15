@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from agentbench.runtime.contracts.execution import DockerCleanupError, RunControl
+from agentbench.runtime.agentcontainer.config import ResourceLimits
 from agentbench.runtime.docker.command import DockerCommandRunner
 from agentbench.runtime.services import RuntimeServices
 
@@ -21,7 +22,7 @@ def runtime_and_agent(tmp_path, monkeypatch):
     runtime.cleanup_retry_seconds = 0
     config = SimpleNamespace(build_context=tmp_path, dockerfile=tmp_path / "Dockerfile",
                              agent_id="test-agent", environment={}, workdir="/app",
-                             argv=["echo", "test"], timeout_sec=3,
+                             argv=["echo", "test"], timeout_sec=3, resources=ResourceLimits(),
                              model_target=None, model_metadata_paths=(), replacement_model_provider=None)
     monkeypatch.setattr(module.AgentContainerConfig, "from_agent_dir", lambda *args, **kwargs: config)
     monkeypatch.setattr(module.InterceptionConfig, "from_agent_dir", lambda *args, **kwargs: None)
@@ -79,6 +80,26 @@ def test_removal_that_keeps_failing_is_reported_after_all_attempts(runtime_and_a
     with pytest.raises(DockerCleanupError, match="daemon unavailable"):
         runtime.start(agent)
     assert len(attempts) == 2 * runtime.cleanup_attempts  # Container and network, every attempt.
+
+
+def test_in_progress_autoremoval_confirms_absence(runtime_and_agent, monkeypatch):
+    runtime, _, agent = runtime_and_agent
+    monkeypatch.setattr("agentbench.runtime.docker.runtime.time.sleep", lambda _: None)
+    count = 0
+
+    def removal(args, calls):
+        nonlocal count
+        if args[:2] == ["container", "rm"]:
+            count += 1
+            message = (f"removal of container {args[-1]} is already in progress"
+                       if count < 4 else f"No such container: {args[-1]}")
+            return subprocess.CompletedProcess(args, 1, "", message)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    _failing_start(runtime, agent, removal)
+    with pytest.raises(RuntimeError, match="attach failed"):
+        runtime.start(agent)
+    assert count == 4
 
 
 def test_each_resource_has_its_own_cleanup_budget(runtime_and_agent):
