@@ -1,11 +1,10 @@
 """Contract and shared record builders of the ATIF step sources."""
-from dataclasses import asdict
 from typing import NamedTuple, Protocol
 
 from agentbench.observe.artifact_paths import SESSION_OUTPUT
-from agentbench.trajectory.agent_otel import content, inference
-from agentbench.trajectory.sources import _data
-from ..contracts import EvidenceIssue, EvidenceRef, stable_id
+from agentbench.trajectory.evidence import _data
+from agentbench.trajectory.evidence.otel import content, inference
+from ..contracts import EvidenceIssue, stable_id
 
 
 class Recorded(NamedTuple):
@@ -32,10 +31,6 @@ class StepSource(Protocol):
         """Last pass over the collected records, once sessions are bound.
 
         ``other_spans`` are the exported spans that became no record."""
-
-
-def references(records):
-    return [asdict(EvidenceRef(r["file"], r["line"], stable_id(r["raw"]))) for r in records]
 
 
 def _scope(row):

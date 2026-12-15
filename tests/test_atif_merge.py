@@ -1,8 +1,10 @@
 """One operation recorded by the trace, the wire and ACP becomes one record that names its sources."""
 from datetime import datetime, timedelta, timezone
 
-from agentbench.trajectory.atif.sources.merge import (
-    ACP, NETWORK, NETWORK_LEAD, TRACE, acp_tool, acp_tool_reports, clock, merge, output_key, pair_models)
+from agentbench.trajectory.association import merge, output_key, pair_models
+from agentbench.trajectory.evidence import ACP, NETWORK, TRACE
+from agentbench.trajectory.evidence.acp import acp_tool, acp_tool_reports
+from agentbench.trajectory.evidence.clock import NETWORK_LEAD, clock
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 

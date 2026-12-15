@@ -1,9 +1,7 @@
 """Join Agent-exported operations only through recorded, unique identifiers."""
-from collections import Counter, defaultdict
 import json
 from agentbench.harness.otel.evidence import display_span
-from agentbench.observe.tool_links import SCOPE_KEYS, compatible
-from .gemini_otel import attributes as gemini_attributes
+from ..integrations.gemini_otel import attributes as gemini_attributes
 
 
 def rows(api):
@@ -114,32 +112,3 @@ def emitted_ids(item):
     return tuple(sorted({part["id"] for msg in messages if isinstance(msg, dict) and msg.get("role") == "assistant"
                          for part in (msg.get("parts") or []) if isinstance(part, dict)
                          and part.get("type") == "tool_call" and isinstance(part.get("id"), str)}))
-
-
-def correlate(records, operations):
-    """Return matched records; conflicting/missing IDs stay in the raw inventory."""
-    by_key = defaultdict(list)
-    for record in records:
-        field = "tool_call_id" if record["kind"] == "tool" else "call_id"
-        if record.get(field):
-            by_key[(field, record[field])].append(record)
-        if record["kind"] == "model":
-            output = record.get("client_output") or record.get("output") or {}
-            calls = output.get("tool_calls") if isinstance(output, dict) else None
-            ids = tuple(sorted({c["id"] for c in calls or [] if isinstance(c, dict) and isinstance(c.get("id"), str)}))
-            if ids:
-                by_key[("emitted", ids)].append(record)
-    selected = []
-    counts = Counter()
-    for item in operations:
-        field = "tool_call_id" if item["kind"] == "tool" else "call_id"
-        candidates = by_key.get((field, item[field]), ()) if item["kind"] in ("model", "tool") else ()
-        if not candidates and item["kind"] == "model":
-            candidates = by_key.get(("emitted", emitted_ids(item)), ())
-        matches = [record for record in candidates if compatible(record, item)]
-        match = matches[0] if len(matches) == 1 else None
-        if match:
-            counts[id(match)] += 1
-        selected.append((item, match))
-    for item, match in selected:
-        yield item, match if match is not None and counts[id(match)] == 1 else None

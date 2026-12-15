@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from agentbench.trajectory.agent_otel import inference, operations
+from agentbench.trajectory.evidence.otel import inference, operations
 from agentbench.trajectory.atif.export import build_export
 from agentbench.trajectory.atif.sources import declared, select
 from tests.atif_fixtures import event, lines, save, span

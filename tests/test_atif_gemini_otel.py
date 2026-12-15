@@ -2,10 +2,10 @@
 import copy
 import json
 from agentbench.observe.tool_links import link_tools
-from agentbench.trajectory.agent_otel import inference, operations
 from agentbench.trajectory.atif.export import build_export
 from agentbench.trajectory.content import model_output
-from agentbench.trajectory.gemini_cli import client_output as gemini_cli_output
+from agentbench.trajectory.evidence.otel import inference, operations
+from agentbench.trajectory.integrations.gemini_cli import client_output as gemini_cli_output
 from tests.atif_fixtures import event, lines
 from tests.test_atif_acp_otel import attempt, exported_span
 

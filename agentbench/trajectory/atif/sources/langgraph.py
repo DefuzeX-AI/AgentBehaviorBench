@@ -8,9 +8,11 @@ from copy import deepcopy
 
 from agentbench.observe.tool_links import compatible
 from agentbench.trajectory.content import model_input, model_output, framework_input, framework_output
-from agentbench.trajectory.sources import _data, framework_calls, wire_calls, wire_stream, tool_log, tool_rows
+from agentbench.trajectory.evidence import _data, references
+from agentbench.trajectory.evidence.framework import framework_calls, tool_log, tool_rows
+from agentbench.trajectory.evidence.network import wire_calls, wire_stream
 from ..contracts import EvidenceIssue, stable_id
-from .base import Recorded, _scope, _span_key, otel_tool, references
+from .base import Recorded, _scope, _span_key, otel_tool
 
 
 class LangGraphSource:

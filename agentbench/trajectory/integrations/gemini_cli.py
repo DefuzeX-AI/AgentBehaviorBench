@@ -1,7 +1,7 @@
 """Gemini CLI replacement responses as reported by GeminiChat to OTel and ACP."""
 from collections import Counter
 
-from .content import _objects, _tool_call, model_output
+from ..content import _objects, _tool_call, model_output
 
 
 def _gemini_candidate(candidate, payload):

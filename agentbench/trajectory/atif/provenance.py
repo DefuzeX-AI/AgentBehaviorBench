@@ -52,17 +52,23 @@ def official_dependency():
     return {"version": dist.version, "commit": commit}
 
 
+def converter_sources():
+    """Keep historical ATIF keys and fingerprint the shared trajectory layers."""
+    root = Path(__file__).parent.parent
+    code = {}
+    for path in sorted(root.rglob("*.py")):
+        relative = path.relative_to(root)
+        key = relative.relative_to("atif") if relative.parts[0] == "atif" else Path("trajectory") / relative
+        code[key.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return code
+
+
 def provenance(bundle):
     architecture = bundle.target.get("architecture") or {}
-    code_root = Path(__file__).parent
-    code = {p.relative_to(code_root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in sorted(code_root.rglob("*.py"))}
-    native_reader = code_root.parent / "agent_otel.py"
-    code["trajectory/agent_otel.py"] = hashlib.sha256(native_reader.read_bytes()).hexdigest()
     return {
         "schema_version": SCHEMA_VERSION, "builder_version": BUILDER_VERSION,
         "harbor": official_dependency(), "sources": bundle.snapshot,
-        "converter_sources": code,
+        "converter_sources": converter_sources(),
         "run_id": bundle.run.get("run_id"),
         "agent_revision": architecture.get("source_revision"),
         "collector_version": bundle.run.get("collector_version"),

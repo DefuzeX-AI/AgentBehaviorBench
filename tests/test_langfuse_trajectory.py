@@ -4,7 +4,7 @@ import pytest
 
 from agentbench.harness.otel import create_session
 from agentbench.harness.otel.config import parse_config
-from agentbench.trajectory.agent_otel import operations
+from agentbench.trajectory.evidence.otel import operations
 from agentbench.trajectory.atif.sources.langfuse import LangfuseSource, generation_usage
 
 

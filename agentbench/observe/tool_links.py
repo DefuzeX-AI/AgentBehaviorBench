@@ -3,7 +3,7 @@
 Only protocol-defined response positions are inspected. Request history and
 arbitrary tool arguments are deliberately excluded from identity extraction.
 """
-from agentbench.trajectory import gemini_cli
+from agentbench.trajectory.integrations import gemini_cli
 
 
 def _objects(value):

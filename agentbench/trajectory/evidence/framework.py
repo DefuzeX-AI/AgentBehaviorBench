@@ -1,23 +1,6 @@
-"""Select model calls and tool executions from the recorded interaction index.
-
-Pairing follows recorded identifiers only: the interceptor call id, the
-framework span id carried in request headers, and tool call ids emitted by the
-model. Timestamps never create relationships.
-"""
-from .content import exit_status
-
-
-def _data(record):
-    value = (record or {}).get('raw', {}).get('data') if record else None
-    return value if isinstance(value, dict) else {}
-
-
-def _event(record):
-    return (record or {}).get('raw', {}).get('event') if record else None
-
-
-def wire_calls(index):
-    return [row for row in index.rows if row['kind'] == 'chat' and row.get('_request')]
+"""Select recorded framework callbacks and their tool results."""
+from ..content import exit_status
+from . import _data, _event
 
 
 def framework_calls(index):
@@ -26,22 +9,6 @@ def framework_calls(index):
 
 def tool_rows(index):
     return [row for row in index.rows if row['kind'] == 'tool']
-
-
-def wire_stream(records):
-    """Native SSE payloads for one indexed call, in recorded sequence order.
-
-    Match the desktop projection: replaying a sequence replaces that frame,
-    while distinct call IDs are already isolated by the interaction index.
-    Transport chunk metrics are never interpreted as content.
-    """
-    frames = {}
-    for record in records:
-        data = _data(record)
-        sequence = data.get('sequence')
-        if _event(record) == 'llm_delta' and type(sequence) is int and sequence > 0:
-            frames[sequence] = data.get('payload')
-    return {'events': [value for _, value in sorted(frames.items())]} if frames else None
 
 
 def tool_log(index, row):
