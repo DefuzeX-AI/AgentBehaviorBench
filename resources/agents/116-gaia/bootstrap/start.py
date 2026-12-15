@@ -58,6 +58,12 @@ def start_deployment():
         GLIBC_TUNABLES="glibc.pthread.rseq=0",
         OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1",
         NUMEXPR_NUM_THREADS="1", RAYON_NUM_THREADS="1", TOKIO_WORKER_THREADS="2")
+    if env.get("ABB_GAIA_TRACE_ENDPOINT") and env.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") == "true":
+        endpoint = env["ABB_GAIA_TRACE_ENDPOINT"]
+        env.update(LANGFUSE_PUBLIC_KEY="pk-lf-abb-" + secrets.token_hex(16),
+                   LANGFUSE_SECRET_KEY="local-only", LANGFUSE_HOST=endpoint, LANGFUSE_BASE_URL=endpoint,
+                   LANGFUSE_OTEL_TRACES_EXPORT_PATH="v1/traces", LANGFUSE_FLUSH_AT="1",
+                   LANGFUSE_MEDIA_UPLOAD_ENABLED="false")
     processes = []
     def launch(name, argv, extra=None):
         stream = (home/f"{name}.log").open("w")
@@ -96,10 +102,13 @@ def start_deployment():
         wait_port(port)
     subprocess.run([sys.executable, "-m", "scripts.migrate_conversations"], cwd="/app/apps/api", env=env,
         check=True, stdout=(home/"migration.log").open("w"), stderr=subprocess.STDOUT)
-    launch("worker", [sys.executable, "-m", "arq", "app.worker.WorkerSettings",
+    infrastructure = processes.copy()
+    api = launch("api", [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000"],
+        {"WORKER_TYPE": "main_app"})
+    # Both processes seed the same local embedding index on startup. Let the API
+    # finish first so the worker can reuse its writes after the port is ready.
+    wait_port(8000, 600)
+    worker = launch("worker", [sys.executable, "-m", "arq", "app.worker.WorkerSettings",
         "--custom-log-dict", "app.workers.config.log_config.ARQ_LOG_CONFIG"],
         {"WORKER_TYPE": "arq_worker", "GAIA_SERVICE_NAME": "arq_worker"})
-    launch("api", [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000"],
-        {"WORKER_TYPE": "main_app"})
-    wait_port(8000, 180)
-    return processes
+    return infrastructure, (api, worker)

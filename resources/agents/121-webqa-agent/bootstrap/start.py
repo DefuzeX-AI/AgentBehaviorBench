@@ -1,6 +1,7 @@
 """ACP transport for an agent-owned native task entrypoint."""
 import asyncio
 import json
+import os
 from pathlib import Path
 import sys
 from uuid import uuid4
@@ -39,8 +40,9 @@ class NativeTask(Agent):
         request.write_text(json.dumps({'text': text, 'workspace': str(work)}, ensure_ascii=False))
         proc = None
         try:
+            observe = ["opentelemetry-instrument"] if os.environ.get("ABB_OTEL_PROFILE") == "python-auto" else []
             proc = await asyncio.create_subprocess_exec(
-                sys.executable, '-X', 'utf8', '-u', '/opt/agent/bootstrap/task.py', str(request), str(result),
+                *observe, sys.executable, '-X', 'utf8', '-u', '/opt/agent/bootstrap/task.py', str(request), str(result),
                 cwd='/opt/agent/agent', stdout=sys.stderr, stderr=sys.stderr)
             code = await proc.wait()
             if code:

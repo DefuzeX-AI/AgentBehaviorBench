@@ -23,9 +23,10 @@ WORKDIR /opt/agent
 COPY agent/ ./agent/
 
 # Build the upstream headless CLI, excluding desktop-only Tauri modules.
-RUN cd agent/src-tauri/jan-cli && cargo build --release --no-default-features --features cli && \
+RUN cd agent/src-tauri/jan-cli && CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+    cargo build -j 2 --release --no-default-features --features cli && \
     mkdir -p /usr/local/bin && \
-    cp ../target/release/jan /usr/local/bin/jan
+    cp ../target/release/jan /usr/local/bin/jan && cargo clean
 
 # Provide the Python executable/pip expected by ABB overlays without modifying
 # Debian's externally managed system Python installation.

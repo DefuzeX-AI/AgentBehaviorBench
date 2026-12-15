@@ -9,13 +9,17 @@ from uuid import uuid4
 
 class NativeBinding:
     async def ainvoke(self, value, config=None, **kwargs):
+        from langchain_core.runnables.config import set_config_context
         from src import backend, routes
         text = value['message'] if isinstance(value, dict) else value
         existing_tasks = asyncio.all_tasks()
         try:
             # Use the native backend initializer before the text router queries it.
             await backend.init_tables()
-            reply = await routes.action_router(text, thread_id=uuid4().hex)
+            with set_config_context(config or {}) as ctx:
+                # Both the main graph and background memory tasks inherit the callbacks.
+                route = routes.action_router(text, thread_id=uuid4().hex)
+                reply = await ctx.run(asyncio.create_task, route)
             if 'relation "integrations" does not exist' in reply:
                 raise RuntimeError(reply)
             # The native router schedules memory processing after returning its reply.

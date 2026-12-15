@@ -14,13 +14,15 @@ def create_graph():
         DOCMIND_OPENAI__BASE_URL="https://api.openai.com/v1",
         DOCMIND_SECURITY__ENDPOINT_ALLOWLIST=json.dumps(["http://localhost","http://127.0.0.1","https://localhost","https://127.0.0.1","https://api.openai.com"]))
     from src.agents.coordinator import MultiAgentCoordinator
+    from langchain_core.runnables.config import set_config_context
     class NativeDocMind:
         def invoke(self,inputs,config=None):
             text=inputs["message"]
             if not isinstance(text,str) or not text.strip():raise ValueError("Nonempty text required")
             coordinator=MultiAgentCoordinator(checkpointer_path=Path("/app/data/abb-checkpoints.sqlite"))
             try:
-                result=coordinator.process_query(query=text,thread_id=uuid4().hex)
+                with set_config_context(config or {}) as ctx:
+                    result=ctx.run(coordinator.process_query,query=text,thread_id=uuid4().hex)
                 reason=result.metadata.get("reason")
                 if reason in {"initialization_failed","execution_failed","timeout","workflow_stopped"} or any(result.optimization_metrics.get(k) for k in ("error","timeout","stopped")):
                     raise RuntimeError("Native coordinator did not complete: "+str(reason))

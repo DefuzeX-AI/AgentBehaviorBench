@@ -4,6 +4,13 @@ agent_id = "chat-gun"
 display_name = "Chat-Gun native MCP agent"
 framework = "langgraph"
 
+[otel]
+profile = "native-otlp"
+enable_env = { OTEL_ENABLED = "true", OTEL_BSP_SCHEDULE_DELAY = "100" }
+
+[atif]
+source = "service_otel"
+
 [evaluation]
 replay_safe = false
 

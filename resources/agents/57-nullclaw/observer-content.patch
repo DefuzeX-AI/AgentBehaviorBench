@@ -1,0 +1,223 @@
+--- a/src/agent/root.zig
++++ b/src/agent/root.zig
+@@ -869,6 +869,7 @@
+     /// Auto-compact history when it exceeds thresholds.
+     pub fn autoCompactHistory(self: *Agent) !bool {
+         return compaction.autoCompactHistory(self.allocator, &self.history, self.provider, self.model_name, .{
++            .trace_agent = self,
+             .keep_recent = self.compaction_keep_recent,
+             .max_summary_chars = self.compaction_max_summary_chars,
+             .max_source_chars = self.compaction_max_source_chars,
+@@ -2208,8 +2209,10 @@
+             // Call provider: streaming (no retries, no native tools) or blocking with retry
+             var response: ChatResponse = undefined;
+             var response_attempt: u32 = 1;
++            var observed_input: ?[]const u8 = null;
+             providers.clearLastApiErrorDetail();
+             if (is_streaming) {
++                observed_input = captureInput(arena, messages);
+                 self.recordLlmRequestEvent(turn_model_name, messages);
+                 self.logLlmRequest(iteration + 1, 1, turn_model_name, messages, native_tools_enabled, true);
+                 const stream_result = self.provider.streamChat(
+@@ -2247,6 +2250,7 @@
+                             turn_max_tokens,
+                         );
+                         response_attempt = 2;
++                        observed_input = captureInput(arena, retry_msgs);
+                         self.recordLlmRequestEvent(turn_model_name, retry_msgs);
+                         self.logLlmRequest(iteration + 1, 2, turn_model_name, retry_msgs, native_tools_enabled, true);
+                         break :retry_stream self.provider.streamChat(
+@@ -2285,6 +2289,7 @@
+                     .model = stream_result.model,
+                 };
+             } else {
++                observed_input = captureInput(arena, messages);
+                 self.recordLlmRequestEvent(turn_model_name, messages);
+                 self.logLlmRequest(iteration + 1, 1, turn_model_name, messages, native_tools_enabled, false);
+                 response = self.provider.chat(
+@@ -2321,6 +2326,7 @@
+                             turn_max_tokens,
+                         );
+                         response_attempt = 2;
++                        observed_input = captureInput(arena, retry_msgs);
+                         self.recordLlmRequestEvent(turn_model_name, retry_msgs);
+                         self.logLlmRequest(iteration + 1, 2, turn_model_name, retry_msgs, native_tools_enabled, false);
+                         break :retry_blk self.provider.chat(
+@@ -2360,6 +2366,7 @@
+                             turn_max_tokens,
+                         );
+                         response_attempt = 2;
++                        observed_input = captureInput(arena, recovery_msgs);
+                         self.recordLlmRequestEvent(turn_model_name, recovery_msgs);
+                         self.logLlmRequest(iteration + 1, 2, turn_model_name, recovery_msgs, native_tools_enabled, false);
+                         break :retry_blk self.provider.chat(
+@@ -2393,6 +2400,7 @@
+                     // Retry once
+                     std_compat.thread.sleep(500 * std.time.ns_per_ms);
+                     response_attempt = 2;
++                    observed_input = captureInput(arena, messages);
+                     self.recordLlmRequestEvent(turn_model_name, messages);
+                     self.logLlmRequest(iteration + 1, 2, turn_model_name, messages, native_tools_enabled, false);
+                     break :retry_blk self.provider.chat(
+@@ -2423,6 +2431,7 @@
+                                 turn_max_tokens,
+                             );
+                             response_attempt = 3;
++                            observed_input = captureInput(arena, recovery_msgs);
+                             self.recordLlmRequestEvent(turn_model_name, recovery_msgs);
+                             self.logLlmRequest(iteration + 1, 3, turn_model_name, recovery_msgs, native_tools_enabled, false);
+                             break :retry_blk self.provider.chat(
+@@ -2479,7 +2488,7 @@
+                 const usage_metric = observability.ObserverMetric{ .tokens_used = normalized_usage.total_tokens };
+                 self.observer.recordMetric(&usage_metric);
+             }
+-            self.recordLlmResponseEvent(turn_model_name, duration_ms, &response);
++            self.recordLlmResponseEvent(turn_model_name, duration_ms, &response, observed_input);
+             self.emitUsageRecord(&response, true);
+             const use_native = response.hasToolCalls();
+ 
+@@ -2897,7 +2906,7 @@
+             const usage_metric = observability.ObserverMetric{ .tokens_used = normalized_summary_usage.total_tokens };
+             self.observer.recordMetric(&usage_metric);
+         }
+-        self.recordLlmResponseEvent(self.model_name, summary_duration_ms, &summary_response);
++        self.recordLlmResponseEvent(self.model_name, summary_duration_ms, &summary_response, captureInput(summary_arena.allocator(), send_summary_messages));
+         self.emitUsageRecord(&summary_response, true);
+         defer self.freeResponseFields(&summary_response);
+ 
+@@ -3389,7 +3398,7 @@
+         return w.buffered();
+     }
+ 
+-    fn recordLlmRequestEvent(self: *Agent, model_name: []const u8, messages: []const ChatMessage) void {
++    pub fn recordLlmRequestEvent(self: *Agent, model_name: []const u8, messages: []const ChatMessage) void {
+         var detail_buf: [2048]u8 = undefined;
+         var arena = std.heap.ArenaAllocator.init(self.allocator);
+         defer arena.deinit();
+@@ -3402,7 +3411,34 @@
+         self.observer.recordEvent(&event);
+     }
+ 
+-    fn recordLlmResponseEvent(self: *Agent, model_name: []const u8, duration_ms: u64, response: *const ChatResponse) void {
++    // ABB: serialize the actual attempt in its arena, including retry/compaction.
++    // Leave the diagnostic preview and the prompt sent to the provider alone.
++    pub fn captureInput(arena: std.mem.Allocator, messages: []const ChatMessage) ?[]const u8 {
++        const enabled = platform.getEnvOrNull(arena, "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") orelse return null;
++        if (!std.mem.eql(u8, enabled, "true")) return null;
++        return std.json.Stringify.valueAlloc(arena, messages, .{ .emit_null_optional_fields = false }) catch null;
++    }
++
++    fn captureOutput(arena: std.mem.Allocator, response: *const ChatResponse) ?[]const u8 {
++        const Part = struct {
++            type: []const u8,
++            content: ?[]const u8 = null,
++            id: ?[]const u8 = null,
++            name: ?[]const u8 = null,
++            arguments: ?[]const u8 = null,
++        };
++        var parts: std.ArrayList(Part) = .empty;
++        if (response.reasoning_content) |text| parts.append(arena, .{ .type = "reasoning", .content = text }) catch return null;
++        if (response.content) |text| parts.append(arena, .{ .type = "text", .content = text }) catch return null;
++        for (response.tool_calls) |tc| {
++            parts.append(arena, .{ .type = "tool_call", .id = tc.id, .name = tc.name, .arguments = tc.arguments }) catch return null;
++        }
++        if (parts.items.len == 0) return null;
++        const reply = .{ .role = "assistant", .parts = parts.items };
++        return std.json.Stringify.valueAlloc(arena, &[_]@TypeOf(reply){reply}, .{ .emit_null_optional_fields = false }) catch null;
++    }
++
++    pub fn recordLlmResponseEvent(self: *Agent, model_name: []const u8, duration_ms: u64, response: *const ChatResponse, observed_input: ?[]const u8) void {
+         var detail_buf: [2048]u8 = undefined;
+         var arena = std.heap.ArenaAllocator.init(self.allocator);
+         defer arena.deinit();
+@@ -3415,12 +3451,14 @@
+             .prompt_tokens = response.usage.prompt_tokens,
+             .completion_tokens = response.usage.completion_tokens,
+             .total_tokens = response.usage.total_tokens,
++            .observed_input = observed_input,
++            .observed_output = if (observed_input != null) captureOutput(arena.allocator(), response) else null,
+             .detail = if (self.log_llm_io) self.llmResponseObserverDetail(arena.allocator(), &detail_buf, response) else null,
+         } };
+         self.observer.recordEvent(&event);
+     }
+ 
+-    fn recordLlmFailureEvent(self: *Agent, model_name: []const u8, duration_ms: u64, err_name: []const u8) void {
++    pub fn recordLlmFailureEvent(self: *Agent, model_name: []const u8, duration_ms: u64, err_name: []const u8) void {
+         const event = ObserverEvent{ .llm_response = .{
+             .provider = self.provider.getName(),
+             .model = model_name,
+--- a/src/agent/compaction.zig
++++ b/src/agent/compaction.zig
+@@ -53,6 +53,7 @@
+ // ═══════════════════════════════════════════════════════════════════════════
+ 
+ pub const CompactionConfig = struct {
++    trace_agent: ?*Agent = null,
+     keep_recent: u32 = DEFAULT_COMPACTION_KEEP_RECENT,
+     max_summary_chars: u32 = DEFAULT_COMPACTION_MAX_SUMMARY_CHARS,
+     max_source_chars: u32 = DEFAULT_COMPACTION_MAX_SOURCE_CHARS,
+@@ -340,6 +341,11 @@
+     else
+         summary_messages[0..2];
+ 
++    // The summarizer runs outside the normal turn loop. Observe only the
++    // redacted messages that reach the provider, before local truncation.
++    const input = if (config.trace_agent != null) Agent.captureInput(summary_arena.allocator(), messages_slice) else null;
++    if (input != null) config.trace_agent.?.recordLlmRequestEvent(model_name, messages_slice);
++    const started = std_compat.time.milliTimestamp();
+     const summary_resp = provider.chat(
+         allocator,
+         .{
+@@ -350,11 +356,13 @@
+         },
+         model_name,
+         0.2,
+-    ) catch {
++    ) catch |err| {
++        if (input != null) config.trace_agent.?.recordLlmFailureEvent(model_name, @intCast(@max(0, std_compat.time.milliTimestamp() - started)), @errorName(err));
+         // Fallback: use a local truncation of the already-redacted transcript.
+         const max_len = @min(transcript.len, config.max_summary_chars);
+         return try allocator.dupe(u8, util.truncateUtf8(transcript, max_len));
+     };
++    if (input != null) config.trace_agent.?.recordLlmResponseEvent(model_name, @intCast(@max(0, std_compat.time.milliTimestamp() - started)), &summary_resp, input);
+     // Free response's heap-allocated fields after extracting what we need
+     defer {
+         if (summary_resp.content) |c| {
+--- a/src/observability.zig
++++ b/src/observability.zig
+@@ -18,6 +18,8 @@
+         prompt_tokens: ?u32 = null,
+         completion_tokens: ?u32 = null,
+         total_tokens: ?u32 = null,
++        observed_input: ?[]const u8 = null,
++        observed_output: ?[]const u8 = null,
+         detail: ?[]const u8 = null,
+     },
+     agent_end: struct { duration_ms: u64, tokens_used: ?u64 },
+@@ -930,7 +932,7 @@
+                 }
+                 var dur_buf: [20]u8 = undefined;
+                 const dur_str = std.fmt.bufPrint(&dur_buf, "{d}", .{e.duration_ms}) catch "0";
+-                var attrs: [9]OtelAttribute = undefined;
++                var attrs: [14]OtelAttribute = undefined;
+                 var attr_len: usize = 0;
+                 attrs[attr_len] = .{ .key = "provider", .value = e.provider };
+                 attr_len += 1;
+@@ -965,6 +967,17 @@
+                 if (llmDetailForObserver(e.detail)) |detail| {
+                     attrs[attr_len] = .{ .key = "detail", .value = detail };
+                     attr_len += 1;
++                }
++                if (e.observed_input != null and e.observed_output != null) {
++                    const content = [_]OtelAttribute{
++                        .{ .key = "abb.instrumentation", .value = "abb.nullclaw.observer" },
++                        .{ .key = "gen_ai.operation.name", .value = "chat" },
++                        .{ .key = "gen_ai.request.model", .value = e.model },
++                        .{ .key = "gen_ai.input.messages", .value = e.observed_input.? },
++                        .{ .key = "gen_ai.output.messages", .value = e.observed_output.? },
++                    };
++                    @memcpy(attrs[attr_len..][0..content.len], &content);
++                    attr_len += content.len;
+                 }
+                 self.addSpan("llm.response", now -| (e.duration_ms * 1_000_000), now, attrs[0..attr_len]);
+             },

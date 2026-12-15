@@ -12,6 +12,7 @@ RUN pip install --no-cache-dir -r requirements-runtime.txt \
 COPY agent/src/ ./src/
 FROM dependencies
 WORKDIR /opt/agent
+RUN pip install --no-cache-dir openinference-instrumentation-openai==0.1.78
 COPY .abb-runtime/ /opt/abb-runtime/
 COPY bootstrap/ ./bootstrap/
 # Upstream's server module holds the built-in data source seeds the launcher applies at startup.

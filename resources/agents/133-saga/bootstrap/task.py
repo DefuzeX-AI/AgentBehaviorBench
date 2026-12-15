@@ -21,6 +21,15 @@ os.environ.update(
 from main import run_bootstrap_mode
 from core.service_context import managed_services
 
+observer = None
+if os.environ.get("ABB_SAGA_TRACE_ENDPOINT"):
+    # The ACP child environment omits PYTHONPATH. Use the worker runtime
+    # already copied into this image for the Case-owned exporter.
+    sys.path.insert(0, "/opt/abb-runtime")
+    from agentbench.harness.otel.profiles.langfuse import local_client
+    observer, _ = local_client(os.environ["ABB_SAGA_TRACE_ENDPOINT"], "saga",
+        os.environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") == "true")
+
 def language_model_with_runtime_transport():
     import config
     import httpx
@@ -31,6 +40,22 @@ def language_model_with_runtime_transport():
 
     class ProviderClient(httpx.AsyncClient):
         async def send(self, request, *args, **kwargs):
+            if not observer or not request.url.path.endswith("/chat/completions"):
+                return await self._send_native(request, *args, **kwargs)
+            body = json.loads(request.content)
+            with observer.start_as_current_observation(name="SAGA chat completion", as_type="generation",
+                    input=body.get("messages"), model=body.get("model")) as generation:
+                response = await self._send_native(request, *args, **kwargs)
+                if response.status_code == 200:
+                    data = response.json()
+                    choices = data.get("choices")
+                    if isinstance(choices, list) and len(choices) == 1:
+                        generation.update(output=choices[0].get("message"), usage_details=data.get("usage"))
+                else:
+                    generation.update(level="ERROR", status_message=f"HTTP {response.status_code}")
+                return response
+
+        async def _send_native(self, request, *args, **kwargs):
             response = await super().send(request, *args, **kwargs)
             if response.status_code != 200 or not request.url.path.endswith('/chat/completions'):
                 return response
@@ -61,7 +86,11 @@ async def run():
     async with managed_services(language_model_factory=language_model_with_runtime_transport) as services:
         return await run_bootstrap_mode(request['text'], review=True, services=services)
 
-project, config = asyncio.run(run())
+try:
+    project, config = asyncio.run(run())
+finally:
+    if observer:
+        observer.shutdown()
 Path(sys.argv[2]).write_text(json.dumps({
     'native_mode': 'bootstrap', 'review_required': True,
     'project_directory': str(project), 'candidate': config.model_dump(mode='json'),

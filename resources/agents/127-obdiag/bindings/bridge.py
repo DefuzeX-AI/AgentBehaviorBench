@@ -12,6 +12,7 @@ def create_graph():
     shutil.copytree("/opt/agent/agent/plugins",state,dirs_exist_ok=True)
     (state/"config").mkdir(exist_ok=True)
     import yaml
+    from langchain_core.runnables.config import merge_configs
     model_settings={"llm":{"model":"openai:gpt-4o-mini","api_key":os.environ["OPENAI_API_KEY"],"base_url":"https://api.openai.com/v1"}}
     config_path=state/"config/agent.yml"
     config_path.write_text(yaml.safe_dump(model_settings));config_path.chmod(0o600)
@@ -43,7 +44,7 @@ def create_graph():
                         extra_interrupt_on={fn.__name__:True for fn in native_tools} if native_config.tool_approval else None,
                         checkpointer=cp)
                     result=await agent.ainvoke({"messages":[{"role":"user","content":text}]},
-                        build_stream_config(generate_thread_id(),_ASSISTANT_ID))
+                        merge_configs(config, build_stream_config(generate_thread_id(),_ASSISTANT_ID)))
                     if result.get("__interrupt__"):raise RuntimeError("Native agent requires human input or tool approval")
                     messages=result.get("messages",[])
                     if not messages or messages[-1].type!="ai" or not messages[-1].content:

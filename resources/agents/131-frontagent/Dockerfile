@@ -1,4 +1,4 @@
-FROM node:24-bookworm AS dependencies
+FROM node:22-bookworm AS dependencies
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv build-essential git ripgrep \
     && rm -rf /var/lib/apt/lists/* \
@@ -8,6 +8,8 @@ RUN pip install --no-cache-dir agent-client-protocol 'jsonschema>=4.23,<5' opent
     && npm install --global pnpm@9.0.0
 WORKDIR /opt/agent/agent
 COPY agent/ ./
+COPY provider-telemetry.patch /tmp/provider-telemetry.patch
+RUN git apply /tmp/provider-telemetry.patch
 RUN CI=1 pnpm install --frozen-lockfile && pnpm build:verify \
     && pnpm exec playwright install --with-deps chromium \
     && useradd --create-home --uid 10001 agent \

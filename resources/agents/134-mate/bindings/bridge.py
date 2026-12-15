@@ -11,6 +11,11 @@ class NativeBinding:
         return asyncio.run(self.ainvoke(value, config))
 
     async def ainvoke(self, value, config=None):
+        from langchain_core.runnables.config import set_config_context
+        with set_config_context(config or {}) as ctx:
+            return await ctx.run(asyncio.create_task, self._chess_run(value))
+
+    async def _chess_run(self, value):
         from shared.utils.langgraph.session_store import get_session_store
         from shared.utils.langgraph.runner import run_sse_stream
         from shared.utils.langgraph import agent_builder

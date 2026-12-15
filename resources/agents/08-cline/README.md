@@ -23,6 +23,11 @@ launcher. The runtime derives the exact observed model route from the selected U
 
 The runtime admits the exact `POST <selected-base>/chat/completions` route.
 
+The npm launcher resolves to a platform-specific executable. For the shared
+providers, ATIF uses the interceptor's model exchanges and native ACP tool and
+delivery events. The pinned SDK gates its LLM exporter on provider IDs
+`cline` and `cline-pass` in `sdk/packages/llms/src/services/langfuse-telemetry.ts`.
+
 ## Launcher behavior
 
 `agent/` holds only a `package.json` and `package-lock.json` that pin

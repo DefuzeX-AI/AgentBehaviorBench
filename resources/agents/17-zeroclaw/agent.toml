@@ -1,4 +1,4 @@
-# Hand-written from the pinned ZeroClaw release binary's native ACP server (`zeroclaw acp`) and its OpenAI-compatible `custom` provider slot.
+# Hand-written from the pinned ZeroClaw source build's native ACP server (`zeroclaw acp`) and its OpenAI-compatible `custom` provider slot.
 schema_version = "defuzex-bench.agent.v2"
 agent_id = "zeroclaw"
 display_name = "ZeroClaw (ACP, shared model provider)"
@@ -23,7 +23,7 @@ revision = "cb2b20a9fe59004b7ef03e123942d31f29236d15"
 downloaded_on = "2026-09-23"
 
 [historical]
-# Reinstall the pinned release; only valid for its own commit.
+# Select the checksum-pinned source archive only for this release commit.
 strategy = "release"
 
 [runtime]
@@ -59,3 +59,12 @@ tool_routes = []
 
 [otel]
 profile = "native-otlp"
+protocol = "http/protobuf"
+capture_content = true
+
+[otel.enable_env]
+OTEL_BSP_SCHEDULE_DELAY = "100"
+OTEL_BSP_MAX_EXPORT_BATCH_SIZE = "1"
+
+[atif]
+source = "acp_otel"

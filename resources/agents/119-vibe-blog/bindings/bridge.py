@@ -14,6 +14,7 @@ def create_graph():
     from services.llm.service import init_llm_service
     from services.blog_generator.services.search_service import init_search_service
     from services.blog_generator.generator import BlogGenerator
+    from langchain_core.runnables.config import set_config_context
     settings = {"AI_PROVIDER_FORMAT": "openai", "OPENAI_API_KEY": os.environ["OPENAI_API_KEY"],
         "TEXT_MODEL": "gpt-4o-mini"}
     llm = init_llm_service(settings)
@@ -24,7 +25,8 @@ def create_graph():
             text = inputs["message"]
             if not isinstance(text, str) or not text.strip():
                 raise ValueError("Expected nonempty text")
-            result = generator.generate(topic=text)
+            with set_config_context(config or {}) as ctx:
+                result = ctx.run(generator.generate, topic=text)
             if not result.get("success"):
                 raise RuntimeError(result.get("error") or "Native blog generation failed")
             if not result.get("markdown", "").strip():

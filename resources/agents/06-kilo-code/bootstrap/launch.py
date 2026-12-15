@@ -98,7 +98,11 @@ def prepare(environ: dict[str, str], home: Path) -> tuple[list[str], dict[str, s
     for path in xdg.values():
         path.mkdir(parents=True, exist_ok=True)
     (xdg["XDG_CONFIG_HOME"] / "kilo").mkdir()
-    (xdg["XDG_CONFIG_HOME"] / "kilo/kilo.json").write_text(json.dumps(config(base_url, model), indent=2))
+    settings = config(base_url, model)
+    if (environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+            and environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") == "true"):
+        settings["plugin"] = [Path(__file__).with_name("observe.mjs").resolve().as_uri()]
+    (xdg["XDG_CONFIG_HOME"] / "kilo/kilo.json").write_text(json.dumps(settings, indent=2))
 
     child = {
         **environ,
@@ -107,6 +111,8 @@ def prepare(environ: dict[str, str], home: Path) -> tuple[list[str], dict[str, s
         "HOME": str(home),
         KEY_ENV: key,
     }
+    if "plugin" in settings:
+        child["KILO_DISABLE_PROJECT_CONFIG"] = "1"
     command = [str(Path(__file__).resolve().parents[1] / "agent/node_modules/.bin/kilo"), "acp", "--hostname", SERVER_HOST, "--port", SERVER_PORT]
     return command, child
 

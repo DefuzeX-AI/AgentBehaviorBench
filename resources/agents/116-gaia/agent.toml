@@ -4,6 +4,15 @@ agent_id = "gaia"
 display_name = "GAIA native self-host runtime"
 framework = "langgraph"
 
+[otel]
+profile = "langfuse-auto"
+# Keep the SDK used by the native API and worker at the version in uv.lock.
+langfuse_version = "4.6.1"
+endpoint_env = "ABB_GAIA_TRACE_ENDPOINT"
+
+[atif]
+unassigned_steps = true
+
 [evaluation]
 replay_safe = false
 
@@ -23,7 +32,9 @@ timeout_sec = 900
 # thread", mongod "pthread_create failed") and RabbitMQ never opened port 5672.
 [runtime.resources]
 pids_limit = 1024
-memory = "4g"
+memory = "6g"
+# The native cold start embeds the tool catalog locally before serving chat.
+cpus = 4
 
 [build]
 context = "."

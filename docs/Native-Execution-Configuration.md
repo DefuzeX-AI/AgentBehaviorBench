@@ -57,9 +57,11 @@ for future runs; historical results are not rewritten.
 
 `python -m pytest -q tests/test_native_execution_configuration.py` exercises binding
 calls with controlled native dependencies. It checks native defaults, caller overrides,
-callbacks and thread propagation, unchanged input dictionaries, uncapped item batches,
-and native clients surviving more than the old model-call budget. It does not call a
+callbacks, thread propagation and LambChat search handoffs. It does not call a
 model, execute business tools or establish end-to-end Agent correctness.
+
+Bindings are resolved by Agent ID in `resources/registry.toml`. Set `ABB_BINDING_ROOT`
+to test bindings from a separate checkout or export.
 
 Application synchronization must copy only the reviewed changes, retain platform
 workspace adaptations, and migrate only unmodified installed bindings. Existing

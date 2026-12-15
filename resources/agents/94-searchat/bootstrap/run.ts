@@ -7,6 +7,22 @@ for await (const chunk of process.stdin) input += chunk.toString();
 const request = JSON.parse(input);
 const native = '/opt/agent/agent/apps/server/src';
 try {
+  if (process.env.ABB_OTEL_PROFILE === 'node-auto' && process.env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT === 'true') {
+    const { createRequire } = await import('node:module');
+    const { dirname, join } = await import('node:path');
+    const plugin = createRequire('/opt/abb-searchat-otel/package.json');
+    const { LangChainInstrumentation } = plugin('@arizeai/openinference-instrumentation-langchain');
+    // The pinned Yarn workspaces resolve two different versions of LangChain core.
+    const instrumented = new Set<string>();
+    for (const project of ['apps/server', 'packages/deepresearch']) {
+      const requireApp = createRequire('/opt/agent/agent/' + project + '/package.json');
+      const entry = join(dirname(requireApp.resolve('@langchain/core/package.json')), 'dist/callbacks/manager.js');
+      if (!instrumented.has(entry)) {
+        new LangChainInstrumentation().manuallyInstrument(await import(pathToFileURL(entry).href));
+        instrumented.add(entry);
+      }
+    }
+  }
   const { default: models } = await import(pathToFileURL(native + '/model.json').href, { with: { type: 'json' } });
   models.push({
     provider: 'abb', type: 'openai', apiMode: 'openai-completions',

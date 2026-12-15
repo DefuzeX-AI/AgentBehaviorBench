@@ -43,6 +43,9 @@ class SpecifaiBridge(Agent):
         proc = None
         try:
             env = dict(os.environ)
+            if env.get("NODE_OPTIONS") == "--require=/opt/abb-otel/node/register.cjs":
+                # The Electron main process registers and flushes its own SDK.
+                env.pop("NODE_OPTIONS")
             env["OPENAI_API_KEY"] = env["ABB_AGENT_MODEL_API_KEY"]
             env["PLAYWRIGHT_BROWSERS_PATH"] = "/opt/playwright"
             proc = await asyncio.create_subprocess_exec(

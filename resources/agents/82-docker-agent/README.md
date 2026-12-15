@@ -11,6 +11,9 @@ the upstream built-in agent, preserving its native instructions and tools.
   `no_audio` build tag is retained; CGO is not disabled.
 - Python worker dependencies include OpenTelemetry, JSON Schema and dotenv.
   The image build checks both their imports and the native ACP command's help.
+- When ABB supplies a local OTLP endpoint, the binding enables the upstream
+  `--otel` flag. On stdin close it gives the upstream five-second trace batcher
+  six seconds to deliver the last model and tool spans.
 - The image copies `pkg/config/sources/builtin-agents/default.yaml` from the pinned
   source. `bootstrap/build_config.py` replaces only `models.smart` with the settings
   in `bootstrap/config.yaml`. The native ACP command receives the resulting file.

@@ -89,4 +89,9 @@ class CopilotBridge(Agent):
         if session_id in self.tasks:
             self.tasks[session_id].cancel()
 
+if (os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+        and os.environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") == "true"):
+    import observe_tools
+    observe_tools.install()
+
 asyncio.run(run_agent(CopilotBridge()))

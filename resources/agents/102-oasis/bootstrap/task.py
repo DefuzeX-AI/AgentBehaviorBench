@@ -30,7 +30,10 @@ try:
     else:
         raise RuntimeError('Native embedding service did not become ready')
     os.chdir(work)
-    code = subprocess.run(['oasis', '--input', str(target), '--provider', 'openai',
+    cli = ['oasis']
+    if os.environ.get('OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT') == 'true':
+        cli = [sys.executable, '/opt/agent/bootstrap/observe.py']
+    code = subprocess.run([*cli, '--input', str(target), '--provider', 'openai',
         '--models', os.environ['ABB_AGENT_MODEL'], '--scan-model', os.environ['ABB_AGENT_MODEL'],
         '--embed-provider', 'ollama', '--embed-model', 'nomic-embed-text',
         '--output-format', 'json', '--chunk-size', '512', '--threshold', '0'],

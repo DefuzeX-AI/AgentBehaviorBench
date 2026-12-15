@@ -83,7 +83,16 @@ def prepare(environ: dict[str, str]) -> tuple[list[str], dict[str, str], dict]:
     # The server address is pinned so the loopback tool route stays exact.
     command = [str(DISTRIBUTION / "node_modules/.bin/opencode"), "acp",
                "--hostname", SERVER_HOST, "--port", SERVER_PORT]
-    return command, child, config(base_url, model)
+    settings = config(base_url, model)
+    # OpenCode gates the AI SDK's provider spans separately from its own tracer.
+    if (environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+            and environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") == "true"):
+        settings["experimental"] = {"openTelemetry": True}
+        # Allow the bundled observer in the disposable global config only.
+        child.pop("OPENCODE_PURE", None)
+        child["OPENCODE_DISABLE_PROJECT_CONFIG"] = "1"
+        settings["plugin"] = [(Path(__file__).parent / "observe.mjs").resolve().as_uri()]
+    return command, child, settings
 
 
 def seed_config_dir(config_dir: Path, settings: dict) -> None:

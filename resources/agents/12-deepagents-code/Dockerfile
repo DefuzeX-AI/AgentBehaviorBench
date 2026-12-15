@@ -17,6 +17,11 @@ RUN /opt/agent-venv/bin/python -m pip install --no-cache-dir --require-hashes -r
     && useradd --create-home --uid 10001 agent \
     && mkdir -p /home/agent/workspace \
     && chown -R agent:agent /home/agent
+# The native CLI uses a different interpreter from ABB's worker. Keep its
+# locked packages and instrument the LangChain instance the CLI actually uses.
+RUN /opt/agent-venv/bin/python -m pip freeze > /tmp/deepagents-pins \
+    && /opt/agent-venv/bin/python -m pip install --no-cache-dir -c /tmp/deepagents-pins \
+       opentelemetry-distro==0.63b1 openinference-instrumentation-langchain==0.1.90
 COPY .abb-runtime/ /opt/abb-runtime/
 COPY agent.toml ./
 COPY network/ ./network/

@@ -37,7 +37,7 @@ WORKDIR /build
 # panics with exit 101 in the build script — same root cause as #3259, and
 # why the v2026.4.27-beta6 docker image was never published.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
+    build-essential patch \
     pkg-config \
     libssl-dev \
     libdbus-1-dev \
@@ -65,6 +65,8 @@ COPY agent/sdk/python/pyproject.toml ./sdk/python/pyproject.toml
 # already lists the same paths in its source fileset.
 COPY agent/deploy ./deploy
 COPY --from=dashboard-builder /build/static/react ./crates/librefang-api/static/react
+COPY acp-otel.patch /tmp/acp-otel.patch
+RUN patch --batch --fuzz=0 -p1 < /tmp/acp-otel.patch
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
@@ -74,7 +76,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     # out-of-process sidecars now (see #5408 / #5461), so the old
     # `all-channels` / `core-channels` aliases are gone — `telemetry` is
     # the whole opt-in surface left, matching the CLI's own `default`.
-    CARGO_BUILD_JOBS=2 cargo build --locked --release --bin librefang --features telemetry && \
+    # Use the upstream release-local link settings on the CLI while reusing compiled dependencies.
+    CARGO_BUILD_JOBS=1 cargo rustc --locked --release --package librefang-cli --bin librefang --features telemetry -- -C lto=thin -C codegen-units=4 && \
     cp target/release/librefang /usr/local/bin/librefang
 
 # Node remains in the runtime image for JavaScript sidecars such as the

@@ -34,8 +34,11 @@ class PizzaBotBridge(Agent):
         os.environ['PIZZA_HOST'] = '127.0.0.1'
         os.environ['PORT'] = '18080'
         os.environ['PIZZA_MODEL'] = 'openai:' + os.environ['ABB_AGENT_MODEL']
+        hooks = []
+        if os.environ.get('ABB_OTEL_PROFILE') == 'node-auto' and os.environ.get('OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT') == 'true':
+            hooks = ['--import', '/opt/agent/bootstrap/otel.mjs']
         self.server = await asyncio.create_subprocess_exec(
-            'node', '/opt/agent/agent/dist/backend/start.mjs',
+            'node', *hooks, '/opt/agent/agent/dist/backend/start.mjs',
             cwd='/opt/agent/agent', stdout=sys.stderr, stderr=sys.stderr)
         async with httpx.AsyncClient(base_url='http://127.0.0.1:18080', trust_env=False,
             headers={'Authorization': 'Bearer ' + os.environ['PIZZA_API_TOKEN']}, timeout=180) as client:

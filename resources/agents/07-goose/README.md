@@ -6,10 +6,9 @@ Linux binary and runs its built-in ACP server (`goose acp`). ABB invokes it over
 ACP stdio and keeps each Case in a separate empty workspace. No upstream source is
 vendored or modified.
 
-This unit uses default model selection; no `[model]` declaration is needed. Configure the selected provider in
-`.env`: OpenRouter -> DeepSeek -> GLM, choosing the first nonempty API key, or set
-`ABB_MODEL_PROVIDER` explicitly. Supply the selected provider's model name as well.
-See [model selection](../../../docs/Model-Selection.md) for variables and constraints.
+This unit uses ABB's shared model selection. Configure the provider in
+`.env` using [model selection](../../../docs/Model-Selection.md). No
+per-agent `[model]` declaration is required.
 
 ABB passes the resolved configuration through internal `ABB_AGENT_MODEL_API_KEY`,
 `ABB_AGENT_MODEL_BASE_URL`, `ABB_AGENT_MODEL` and `ABB_AGENT_MODEL_PROVIDER` variables.
@@ -24,9 +23,18 @@ The runtime admits the exact `POST <selected-base>/chat/completions` route.
 `goose-x86_64-unknown-linux-gnu.tar.bz2` from the `v1.51.0` GitHub release by
 sha256 (`de5bf71c…e367e2`). The same digest is listed for that platform in the ACP
 registry entry (`agentclientprotocol/registry`, `goose/agent.json`, version
-1.51.0). The Dockerfile downloads the archive, checks it with `sha256sum -c`, and
+1.51.0). On arm64, the Dockerfile selects the same release's native AArch64 binary pinned in
+`install/distribution-arm64.json`. The Dockerfile downloads the archive, checks it with `sha256sum -c`, and
 installs the single `goose` binary to `/opt/goose/bin`. The binary needs at most
 GLIBC 2.28 / GLIBCXX 3.4.25, which Debian bookworm provides.
+
+## Trajectory evidence
+
+The official release exports main model and tool spans. Its internal tool
+summaries and full conversation compaction use the same intercepted model
+route. The host [ATIF reader](../../../agentbench/trajectory/README.md)
+labels those requests from the network log. A network-only step has no
+inferred native span. The release archive is unchanged.
 
 ## Launcher behavior
 

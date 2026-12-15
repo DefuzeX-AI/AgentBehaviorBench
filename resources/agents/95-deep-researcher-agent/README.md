@@ -42,6 +42,9 @@ The binding uses the native workflow directly, so SQLite checkpoints suffice
 without starting the MCP HTTP server or its PostgreSQL job ledger.
 
 Each input owns its WorkflowRunner lifecycle and closes it afterward. The
-binding returns the full native terminal success object and propagates failures.
-Inspect `trajectory.json`, actual input output and replacement traffic together;
-a file alone does not establish success.
+binding runs the native query inside a LangChain runnable so nested model and
+tool calls can inherit ABB's observation callbacks. The bridge still passes a
+new conversation ID to the native runner for checkpointing. The adapter exposes the successful
+outcome's `result` as the delivered reply and preserves the full outcome in
+`raw_output`. Native failures propagate to the worker. Inspect
+`trajectory.atif.json`, `otel/spans.jsonl`, and `steps/0001/result.json` together.

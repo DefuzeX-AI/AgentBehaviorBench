@@ -8,6 +8,8 @@ COPY agent/ ./
 RUN yarn install --immutable && yarn workspace deepsearcher build \
     && pip install --no-cache-dir 'agent-client-protocol>=0.7,<1' 'opentelemetry-sdk>=1.30,<2' 'jsonschema>=4.23,<5'
 ENV HOME=/home/agent PYTHONPATH=/opt/abb-runtime
+RUN test "$(npm view @arizeai/openinference-instrumentation-langchain@4.2.6 dist.integrity)" = 'sha512-KnJqVA+u9IZh4DXypBNIjlTVgV9euu5ZXTb/gPHNWv9tQV93r70xYToVkBytzjUVpcTL1VAf3434AoU+RVy+iA==' \
+    && npm install --prefix /opt/abb-searchat-otel --ignore-scripts --no-audit --no-fund @arizeai/openinference-instrumentation-langchain@4.2.6
 FROM dependencies
 WORKDIR /opt/agent
 COPY .abb-runtime/ /opt/abb-runtime/

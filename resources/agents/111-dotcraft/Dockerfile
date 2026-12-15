@@ -1,6 +1,10 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS native-build
 WORKDIR /src
 COPY agent/ ./
+COPY bootstrap/observe.cs /tmp/observe.cs
+# Insert the observer only in the disposable build tree, at the script result boundary.
+RUN file=src/DotCraft.CodeMode/CodeModeCellRun.cs && test "$(grep -c 'var (value, error) = CodeModeResults.ToScriptValue' "$file")" = 1 \
+    && sed -i '/var (value, error) = CodeModeResults.ToScriptValue/r /tmp/observe.cs' "$file"
 ARG TARGETARCH
 RUN case "$TARGETARCH" in amd64) dotcraft_rid=linux-x64 ;; arm64) dotcraft_rid=linux-arm64 ;; *) exit 1 ;; esac \
     && dotnet publish src/DotCraft.App/DotCraft.App.csproj -c Release -r "$dotcraft_rid" \

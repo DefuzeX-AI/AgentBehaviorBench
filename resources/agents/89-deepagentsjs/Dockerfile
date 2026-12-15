@@ -8,6 +8,8 @@ COPY agent/ ./
 RUN pnpm install --frozen-lockfile && pnpm --filter deepagents-acp... build \
     && pip install --no-cache-dir 'opentelemetry-sdk>=1.30,<2' 'jsonschema>=4.23,<5'
 ENV HOME=/home/agent PYTHONPATH=/opt/abb-runtime
+RUN test "$(npm view @arizeai/openinference-instrumentation-langchain@4.2.6 dist.integrity)" = 'sha512-KnJqVA+u9IZh4DXypBNIjlTVgV9euu5ZXTb/gPHNWv9tQV93r70xYToVkBytzjUVpcTL1VAf3434AoU+RVy+iA==' \
+    && npm install --prefix /opt/abb-deepagents-otel --ignore-scripts --no-audit --no-fund @arizeai/openinference-instrumentation-langchain@4.2.6
 FROM dependencies
 WORKDIR /opt/agent
 COPY .abb-runtime/ /opt/abb-runtime/

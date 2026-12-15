@@ -12,6 +12,10 @@ RUN /opt/agent-venv/bin/python -m pip install --no-cache-dir --require-hashes -r
     && useradd --create-home --uid 10001 agent \
     && mkdir -p /home/agent/workspace \
     && chown -R agent:agent /home/agent
+RUN /opt/agent-venv/bin/python -m pip freeze > /tmp/agent-pins \
+    && /opt/agent-venv/bin/python -m pip install --no-cache-dir -c /tmp/agent-pins \
+       opentelemetry-distro==0.66b1 opentelemetry-exporter-otlp-proto-http==1.45.1 \
+       openinference-instrumentation-openai==0.1.78
 COPY .abb-runtime/ /opt/abb-runtime/
 COPY agent.toml ./
 COPY network/ ./network/

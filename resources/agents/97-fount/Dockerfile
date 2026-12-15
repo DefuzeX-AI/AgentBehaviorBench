@@ -29,6 +29,8 @@ RUN deno cache src/server/index.mjs \
     src/public/parts/plugins/sub-agent/main.mjs \
     src/public/parts/plugins/context-compress/main.mjs \
     src/public/parts/plugins/async-task/main.mjs
+# Deno's lazy npm cache resolves the optional native binding on its first use.
+RUN deno eval 'const a = await import("npm:@node-rs/argon2"); if (!await a.verify(await a.hash("abb-build-check"), "abb-build-check")) throw Error("Argon2 verification failed")'
 FROM dependencies
 WORKDIR /opt/agent
 COPY .abb-runtime/ /opt/abb-runtime/

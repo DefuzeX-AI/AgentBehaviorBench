@@ -13,6 +13,8 @@ COPY agent/ ./
 RUN pip install --no-cache-dir . 'agent-client-protocol>=0.7,<1' opentelemetry-sdk jsonschema \
     && playwright install --with-deps chromium
 RUN cd webqa_agent && npm install
+# WebQA uses OpenAI 1.x. Its instrumentor uses wrapt's 1.x keyword interface.
+RUN pip install --no-cache-dir openinference-instrumentation-openai==0.1.30 wrapt==1.17.3
 ENV PYTHONPATH=/opt/abb-runtime:/opt/agent/agent HOME=/home/agent
 FROM dependencies
 WORKDIR /opt/agent

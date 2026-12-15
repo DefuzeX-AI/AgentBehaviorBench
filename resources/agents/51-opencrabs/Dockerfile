@@ -9,8 +9,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ENV PATH=/opt/venv/bin:/opt/opencrabs/bin:$PATH PYTHONPATH=/opt/abb-runtime PYTHONUNBUFFERED=1 HOME=/home/agent
 WORKDIR /opt/agent
 COPY agent/ ./agent/
-RUN url=$(python -c "import json;print(json.load(open('agent/distribution.json'))['url'])") \
-    && sha=$(python -c "import json;print(json.load(open('agent/distribution.json'))['sha256'])") \
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+        amd64) manifest=agent/distribution.json ;; \
+        arm64) manifest=agent/distribution-arm64.json ;; \
+        *) echo "Unsupported OpenCrabs architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && url=$(python -c "import json,sys;print(json.load(open(sys.argv[1]))['url'])" "$manifest") \
+    && sha=$(python -c "import json,sys;print(json.load(open(sys.argv[1]))['sha256'])" "$manifest") \
     && mkdir -p /opt/opencrabs/bin /tmp/opencrabs \
     && curl -fsSL --retry 3 -o /tmp/opencrabs/opencrabs.tar.gz "$url" \
     && echo "$sha  /tmp/opencrabs/opencrabs.tar.gz" | sha256sum -c - \

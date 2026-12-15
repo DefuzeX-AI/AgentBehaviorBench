@@ -39,3 +39,15 @@ trust_plugin = "pem-env"
 credentials = []
 routes = []
 tool_routes = []
+
+# Jan's native spans carry model timing and usage. The wire captures the message bodies.
+[atif]
+source = "acp_wire"
+
+[otel]
+profile = "native-otlp"
+protocol = "http/json"
+
+[otel.enable_env]
+JAN_AGENT_ENABLE_TELEMETRY = "1"
+OTEL_TRACES_EXPORT_INTERVAL = "200"

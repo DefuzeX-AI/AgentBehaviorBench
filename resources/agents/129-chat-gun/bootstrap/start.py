@@ -33,7 +33,19 @@ os.environ["BFF_API_KEY_PRINCIPALS_JSON"] = json.dumps({token: {
 root = Path("/opt/agent/agent")
 (root/"backend/.env").touch()
 subprocess.run(["npm", "run", "migrations:up"], cwd=root/"backend", check=True, stdout=sys.stderr)
-graph = subprocess.Popen(["npm", "run", "dev", "--", "--no-browser", "--host", "127.0.0.1"], cwd=root/"backend", stdout=sys.stderr, stderr=sys.stderr)
+graph_env = dict(os.environ)
+graph_args = []
+if graph_env.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
+    # Chat-Gun passes the configured URL directly to the HTTP trace exporter.
+    graph_env["OTEL_EXPORTER_OTLP_ENDPOINT"] = graph_env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"]
+    if graph_env.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") == "true":
+        config = json.loads((root/"backend/langgraph.json").read_text())
+        config["graphs"]["mcp_agent"] = "./abb-observed.ts:mcpAgentGraph"
+        (root/"backend/abb-observed.ts").write_bytes(Path(__file__).with_name("observed-graph.ts").read_bytes())
+        (root/"backend/abb-langgraph.json").write_text(json.dumps(config))
+        graph_args = ["--config", "abb-langgraph.json"]
+graph = subprocess.Popen(["npm", "run", "dev", "--", "--no-browser", "--host", "127.0.0.1", *graph_args],
+                         cwd=root/"backend", env=graph_env, stdout=sys.stderr, stderr=sys.stderr)
 bff = subprocess.Popen(["node", "dist/server.js"], cwd=root/"bff", stdout=sys.stderr, stderr=sys.stderr)
 for url, process in [("http://127.0.0.1:2024/ok", graph), ("http://127.0.0.1:8787/api/health", bff)]:
     deadline = time.monotonic()+180

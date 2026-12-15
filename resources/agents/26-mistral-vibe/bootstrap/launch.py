@@ -73,7 +73,10 @@ def prepare(environ: dict[str, str]) -> tuple[list[str], dict[str, str], str]:
     child = dict(environ)
     # A Mistral key in the environment would make the default Mistral provider usable.
     child.pop("MISTRAL_API_KEY", None)
-    return [VIBE_ACP], child, render_config(base_url, model)
+    command = [VIBE_ACP]
+    if child.get("ABB_OTEL_PROFILE") == "native-otlp" and child.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
+        command = ["/opt/vibe/bin/python", "/opt/agent/bootstrap/observed_acp.py"]
+    return command, child, render_config(base_url, model)
 
 
 def main() -> int:

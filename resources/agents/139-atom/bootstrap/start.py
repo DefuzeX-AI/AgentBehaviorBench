@@ -71,7 +71,8 @@ class NativeAtom(Agent):
             self.environment = env
             self.server_log = state/"native-server.log"
             self.log = (state/"native-server.log").open("w")
-            self.process = await asyncio.create_subprocess_exec(sys.executable,
+            observe = ["opentelemetry-instrument"] if env.get("ABB_OTEL_PROFILE") == "python-auto" else []
+            self.process = await asyncio.create_subprocess_exec(*observe, sys.executable,
                 "/opt/agent/bootstrap/serve.py", cwd="/opt/agent/agent/backend",
                 env=env, stdout=self.log, stderr=asyncio.subprocess.STDOUT)
             async with httpx.AsyncClient(base_url="http://127.0.0.1:8000", trust_env=False, timeout=15) as client:

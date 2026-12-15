@@ -2,6 +2,8 @@
 
 import json
 from pathlib import Path
+import runpy
+from unittest.mock import Mock
 import pytest
 from agentbench.harness.registry import load_registry, tomllib
 from kuma.repository.agent_profiles import parse_agent_profile
@@ -16,8 +18,8 @@ def test_registry_contract():
         data = tomllib.load(f)["agents"]
     entry = next((e for e in data if e["agent_id"] == "open-code-review"), None)
     assert entry is not None, "open-code-review must be in registry.toml"
-    assert entry["enabled"] is False, "status='adapting' must have enabled=false"
-    assert entry["status"] == "adapting"
+    assert entry["enabled"] is True
+    assert entry["status"] == "ready"
     assert entry["framework"] == "acp"
     assert entry["path"] == "resources/agents/58-open-code-review"
 
@@ -45,11 +47,32 @@ def test_network_rules_contract():
     assert data.get("tool_routes", []) == []
 
 
-def test_launcher_passes_acp_through():
-    launch_text = (UNIT_DIR / "bootstrap" / "launch.py").read_text(encoding="utf-8")
-    assert "os.execvpe" in launch_text
+@pytest.mark.parametrize("capture", [False, True])
+def test_launcher_passes_acp_through(monkeypatch, tmp_path, capture):
+    path = UNIT_DIR / "bootstrap" / "launch.py"
+    launch_text = path.read_text(encoding="utf-8")
     assert "session/prompt" not in launch_text
     assert not (UNIT_DIR / "bootstrap" / "sitecustomize.py").exists()
+    launcher = runpy.run_path(str(path))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".git").mkdir()
+    monkeypatch.setattr(launcher["tempfile"], "mkdtemp", lambda **kwargs: str(tmp_path))
+    monkeypatch.setenv("ABB_AGENT_MODEL_API_KEY", "test")
+    monkeypatch.setenv("ABB_AGENT_MODEL_BASE_URL", "https://example.invalid/v1")
+    monkeypatch.setenv("ABB_AGENT_MODEL", "test")
+    if capture:
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+    else:
+        monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    expected = [launcher["OCR_ACP_BIN"], "--ocr-binary", launcher["OCR_BIN"]]
+    execute = Mock(side_effect=SystemExit(0))
+    monkeypatch.setattr(launcher["os"], "execvpe", execute)
+    with pytest.raises(SystemExit):
+        launcher["main"]()
+    command, args, env = execute.call_args.args
+    assert (command, args) == (expected[0], expected)
+    assert env["OCR_LLM_URL"] == env["OCR_ACP_PARSER_BASE_URL"] == "https://example.invalid/v1"
+    assert env.get("OCR_ENABLE_TELEMETRY") == ("1" if capture else None)
 
 
 def test_kuma_requirement_profile():

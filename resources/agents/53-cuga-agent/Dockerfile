@@ -38,6 +38,7 @@ RUN HF_HUB_OFFLINE=0 /opt/cuga-venv/bin/python -c "from fastembed import TextEmb
 # BBA Python runtime modules and the saved manifest. No bindings/ directory: the adapter is
 # ACP stdio, not an in-process graph.
 COPY .abb-runtime/ /opt/abb-runtime/
+COPY --chmod=755 bootstrap/observed-acp.py /opt/agent/bootstrap/observed-acp.py
 COPY agent.toml ./agent.toml
 
 # adapter.cwd must exist and be writable by the runtime user (HOME comes from

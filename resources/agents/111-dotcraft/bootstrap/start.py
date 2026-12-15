@@ -22,4 +22,5 @@ subprocess.run(
      '--model', os.environ['ABB_AGENT_MODEL']],
     check=True, stdout=sys.stderr,
 )
+os.environ['ABB_DOTCRAFT_RECEIPTS'] = '1'
 os.execvp('dotcraft', ['dotcraft', 'acp'])

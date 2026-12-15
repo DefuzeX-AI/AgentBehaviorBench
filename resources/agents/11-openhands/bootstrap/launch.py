@@ -76,6 +76,8 @@ def prepare(environ: dict[str, str], home: Path) -> tuple[list[str], dict[str, s
     # Default confirmation mode is "always-ask": every action is sent to ABB as
     # session/request_permission and answered by permission_policy=allow_once.
     command = [str(OPENHANDS_BIN / "openhands"), "acp"]
+    if base.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
+        command = [str(OPENHANDS_BIN / "python"), str(Path(__file__).with_name("observed_acp.py")), "acp"]
     return command, base, settings_env
 
 

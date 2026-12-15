@@ -13,10 +13,15 @@ class NativeBinding:
     async def ainvoke(self, value, config=None):
         import httpx
         text = value.get("message", "") if isinstance(value, dict) else str(value)
+        headers = {"Authorization": "Bearer " + self.deployment["token"]}
+        metadata = (config or {}).get("metadata") or {}
+        for key in ("abb_input_id", "abb_invocation_id", "abb_run_id"):
+            if metadata.get(key):
+                headers["x-" + key.replace("_", "-")] = str(metadata[key])
         try:
             async with httpx.AsyncClient(timeout=300, trust_env=False) as client:
                 response = await client.post("http://127.0.0.1:8000/api/orchestrator/agent-loop/",
-                    headers={"Authorization": "Bearer " + self.deployment["token"]},
+                    headers=headers,
                     json={"message": text, "project_id": self.deployment["project_id"], "stream": False})
                 result = response.json()
                 if response.is_error or result.get("status") != "success":

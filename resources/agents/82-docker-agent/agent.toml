@@ -29,7 +29,8 @@ workdir = "/opt/agent"
 [adapter]
 type = "acp"
 transport = "stdio"
-command = ["docker-agent", "serve", "acp", "/opt/agent/bootstrap/agent.yaml"]
+command = ["sh", "/opt/agent/bootstrap/serve-acp.sh"]
+cleanup_timeout = 10
 cwd = "/workspace"
 permission_policy = "allow_once"
 
@@ -38,3 +39,6 @@ trust_plugin = "pem-env"
 credentials = []
 routes = []
 tool_routes = []
+
+[otel]
+profile = "native-otlp"

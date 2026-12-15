@@ -12,6 +12,7 @@ RUN pip install --no-cache-dir torch==2.8.0 --index-url https://download.pytorch
 ENV HOME=/home/agent PYTHONPATH=/opt/abb-runtime
 FROM dependencies
 WORKDIR /opt/agent
+RUN pip install --no-cache-dir openinference-instrumentation-openai==0.1.78
 COPY .abb-runtime/ /opt/abb-runtime/
 COPY bootstrap/ ./bootstrap/
 COPY agent.toml ./agent.toml

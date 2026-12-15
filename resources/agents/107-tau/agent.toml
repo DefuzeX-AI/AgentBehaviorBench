@@ -4,6 +4,20 @@ agent_id = "tau"
 display_name = "Tau native ACP"
 framework = "acp"
 
+[atif]
+source = "tau_acp"
+
+[otel]
+profile = "native-otlp"
+protocol = "http/json"
+endpoint_env = "BETA_TRACING_ENDPOINT"
+
+[otel.enable_env]
+ENABLE_BETA_TRACING_DETAILED = "1"
+OTEL_LOG_USER_PROMPTS = "1"
+OTEL_LOG_TOOL_DETAILS = "1"
+OTEL_BSP_SCHEDULE_DELAY = "200"
+
 [evaluation]
 replay_safe = false
 

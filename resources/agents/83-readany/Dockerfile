@@ -11,6 +11,8 @@ RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip pnpm --filter @readany/cli... install --f
     && useradd --create-home --uid 10001 agent
 FROM dependencies
 WORKDIR /opt/agent
+RUN test "$(npm view @arizeai/openinference-instrumentation-langchain@4.2.6 dist.integrity)" = 'sha512-KnJqVA+u9IZh4DXypBNIjlTVgV9euu5ZXTb/gPHNWv9tQV93r70xYToVkBytzjUVpcTL1VAf3434AoU+RVy+iA==' \
+    && npm install --prefix /opt/abb-readany-otel --ignore-scripts --no-audit --no-fund @arizeai/openinference-instrumentation-langchain@4.2.6
 COPY .abb-runtime/ /opt/abb-runtime/
 COPY bootstrap/ ./bootstrap/
 COPY agent.toml ./agent.toml

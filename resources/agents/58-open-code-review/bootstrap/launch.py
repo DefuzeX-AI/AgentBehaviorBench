@@ -47,8 +47,11 @@ def prepare(environ: dict[str, str]) -> tuple[list[str], dict[str, str]]:
         "OCR_LLM_URL": base_url, "OCR_LLM_TOKEN": key, "OCR_LLM_MODEL": model, "OCR_LLM_PROTOCOL": "openai",
         "OCR_ACP_PARSER_PROVIDER": "openai", "OCR_ACP_PARSER_MODEL": model,
         "OCR_ACP_PARSER_BASE_URL": base_url, "OCR_ACP_PARSER_API_KEY": key,
-        "OCR_NO_UPDATE": "1", "OCR_ENABLE_TELEMETRY": "false",
+        "OCR_NO_UPDATE": "1",
     })
+    # The CLI reads exactly "1". Its default console exporter writes to stdout.
+    if child.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
+        child["OCR_ENABLE_TELEMETRY"] = "1"
     return [OCR_ACP_BIN, "--ocr-binary", OCR_BIN], child
 
 

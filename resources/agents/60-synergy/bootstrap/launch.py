@@ -43,6 +43,14 @@ def prepare(environ: dict[str, str], home: Path):
     }
     command = ["bun", "/opt/agent/bootstrap/acp.ts", "acp",
                "--cwd", "/home/agent/workspace", "--hostname", "127.0.0.1", "--port", "0"]
+    if child.get("ABB_OTEL_PROFILE") == "node-auto":
+        capture = child.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") == "true"
+        documents["120-runtime.jsonc"] = {"observability": {"modelSpans": capture}}
+        command[1:1] = ["--preload", "/opt/abb-otel/node/register.cjs"]
+        if capture:
+            # Native agent-turn workers start fresh Bun processes with the runtime environment.
+            child["BUN_OPTIONS"] = (child.get("BUN_OPTIONS", "") +
+                                    " --preload=/opt/agent/bootstrap/worker-telemetry.cjs").strip()
     return command, child, documents
 
 

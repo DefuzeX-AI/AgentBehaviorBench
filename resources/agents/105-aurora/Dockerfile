@@ -311,10 +311,14 @@ EXPOSE 5006
 # Entrypoint for chat container:
 CMD ["python", "main_chatbot.py"]
 
-FROM oven/bun:1.2.22-debian AS ui
+FROM oven/bun:1.2.22-debian AS bun-binary
+FROM node:22-bookworm AS ui
+COPY --from=bun-binary /usr/local/bin/bun /usr/local/bin/bun
+ENV NEXT_TELEMETRY_DISABLED=1 RAYON_NUM_THREADS=2
 WORKDIR /opt/aurora-client
 COPY agent/client/ ./
-RUN bun install --frozen-lockfile && bun run build
+RUN bun install --frozen-lockfile
+RUN node node_modules/next/dist/bin/next build
 FROM python:3.12-slim AS searxng
 RUN apt-get update && apt-get install -y --no-install-recommends git build-essential \
     && rm -rf /var/lib/apt/lists/*

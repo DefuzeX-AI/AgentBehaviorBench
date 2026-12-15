@@ -17,15 +17,21 @@ class DeepResearcherBridge:
         if not isinstance(value, str) or not value.strip():
             raise ValueError("Expected a nonempty text query")
         from deep_researcher_mcp.workflow_runner import WorkflowRunner
+        from langchain_core.runnables import RunnableLambda
+
         runner = WorkflowRunner(os.environ["DEEP_RESEARCHER_MCP_CONFIG"])
-        try:
-            await runner.start()
-            # The native runner owns graph configuration and checkpoint identity.
-            # Do not preclassify, change depth, bypass tools or alter native prompts.
-            outcome = await runner.run_query(value, conversation_id=str(uuid.uuid4()))
+
+        async def run_query(query):
+            outcome = await runner.run_query(query, conversation_id=str(uuid.uuid4()))
             if outcome.status != "success":
                 raise RuntimeError(outcome.error)
             return outcome.model_dump(mode="json")
+
+        try:
+            await runner.start()
+            # Propagate observation to nested LangChain calls. NVIDIA owns thread_id.
+            observation = {k: v for k, v in (config or {}).items() if k in ("callbacks", "tags", "metadata")}
+            return await RunnableLambda(run_query, name="WorkflowRunner.run_query").ainvoke(value, config=observation)
         finally:
             await runner.stop()
 
