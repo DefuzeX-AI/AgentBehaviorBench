@@ -22,12 +22,12 @@ def child_environment(config, *, target=None):
 async def terminate_group(process, timeout, *, flush_descendants=False):
     if process is None:
         return
-    def send(sig):
+    def send(*, force=False):
         try:
             if os.name == 'posix':
-                os.killpg(process.pid, sig)
+                os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
             elif process.returncode is None:
-                process.terminate() if sig == signal.SIGTERM else process.kill()
+                process.kill() if force else process.terminate()
         except ProcessLookupError:
             pass
     if flush_descendants and process.returncode is None and process.stdin:
@@ -39,7 +39,7 @@ async def terminate_group(process, timeout, *, flush_descendants=False):
             pass
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
-    send(signal.SIGTERM)
+    send()
     try:
         await asyncio.wait_for(process.wait(), timeout)
         if flush_descendants and os.name == 'posix':
@@ -54,5 +54,5 @@ async def terminate_group(process, timeout, *, flush_descendants=False):
         pass
     finally:
         # Descendants may survive even after the leader has exited.
-        send(signal.SIGKILL)
+        send(force=True)
     await asyncio.wait_for(process.wait(), timeout)
