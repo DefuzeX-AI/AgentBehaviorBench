@@ -92,6 +92,9 @@ def evidence_report(bundle, graph, document):
         "issues": [asdict(i) for i in graph.issues]}
     if bundle.coverage:
         report["coverage"] = bundle.coverage
+    if bundle.builder_version >= 14:
+        report["tool_evidence"] = dict(Counter(link["status"] for links in graph.tool_relations.values()
+                                               for link in links))
     return relation_report, report
 
 

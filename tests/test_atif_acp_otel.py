@@ -3,9 +3,10 @@ import json
 
 import pytest
 
-from agentbench.trajectory.evidence.otel import inference, operations
 from agentbench.trajectory.atif.export import build_export
+from agentbench.trajectory.atif.reader import read_evidence
 from agentbench.trajectory.atif.sources import declared, select
+from agentbench.trajectory.evidence.otel import inference, operations
 from tests.atif_fixtures import event, lines, save, span
 
 
@@ -88,6 +89,21 @@ def test_the_adapter_type_selects_the_source():
     assert (select("acp_otel").reply_steps, select("langgraph").reply_steps) == (False, True)
 
 
+def test_bub_prefix_resolves_only_against_observed_acp_sessions():
+    row = exported_span("bub", 1, **{"gen_ai.conversation.id": "acp-server:session-1"})
+    row["scope"]["name"] = "bub"
+    refs = [{"file": "otel/spans.jsonl", "line": 1, "raw": row}]
+    for sessions, expected in [
+        ({"session-1"}, "session-1"), (set(), "acp-server:session-1"),
+        ({"acp-server:session-1", "session-1"}, "acp-server:session-1"),
+    ]:
+        item, = operations(refs, acp_sessions=sessions)
+        assert item["native_session_id"] == expected
+    row["scope"]["name"] = "other"
+    item, = operations(refs, acp_sessions={"session-1"})
+    assert item["native_session_id"] == "acp-server:session-1"
+
+
 def test_inference_reads_messages_tool_calls_and_usage():
     row = call_span(calls=[("call-1", "read", json.dumps({"path": "a.txt"}))], **{
         "gen_ai.tool.definitions": [{"type": "function", "name": "read"}]})
@@ -100,6 +116,18 @@ def test_inference_reads_messages_tool_calls_and_usage():
     assert values["input"]["messages"][0]["role"] == "user" and values["input"]["tools"][0]["name"] == "read"
     summary, = operations([{"file": "otel/spans.jsonl", "line": 2, "raw": USAGE_SUMMARY}])
     assert summary["kind"] == "model" and inference(summary) is None
+
+
+@pytest.mark.parametrize("handler_id,expected", [("c", "span"), ("unrelated", "tool")])
+def test_docker_tool_dispatcher_and_child_execution(handler_id, expected):
+    parent = tool_span(1, "c", "read", {}, "")
+    child = tool_span(2, handler_id, "read", {"path": "a"}, "text", parent=1)
+    for span, name in ((parent, "runtime.tool.call"), (child, "runtime.tool.handler")):
+        span["scope"]["name"] = "docker-agent"
+        span["span"]["name"] = name
+    parsed = operations([{"file": "otel/spans.jsonl", "line": n, "raw": s}
+                         for n, s in enumerate((parent, child), 1)])
+    assert [s["kind"] for s in parsed] == [expected, "tool"]
 
 
 def test_the_last_model_step_is_the_reply(tmp_path):
@@ -148,6 +176,32 @@ def test_an_agent_without_exported_inference_has_no_model_step(tmp_path):
     assert "agent_otel_models_missing" in [issue["code"] for issue in result.validation["issues"]]
 
 
+@pytest.mark.parametrize("scope", ["abb.instrumentation.model_relay", "abb.instrumentation.microcoder.curl"])
+def test_transport_copy_cannot_supply_missing_agent_inference(tmp_path, scope):
+    row = call_span(**{"abb.capture.boundary": "provider_client"})
+    row.update(origin="auto_instrumented", scope={"name": scope})
+    attempt(tmp_path, [row])
+    result, bundle = build_export(tmp_path)
+    assert result.validation["status"] == "partial"
+    assert "agent_otel_models_missing" in {i["code"] for i in result.validation["issues"]}
+    assert not bundle.models
+    assert bundle.unassigned_agent_spans[0]["span_id"] == row["span"]["spanId"]
+    assert len(read_evidence(tmp_path, builder_version=15).models) == 1
+
+
+@pytest.mark.parametrize("scope", ["target", "abb.instrumentation.redcell.litellm"])
+def test_transport_copy_preserves_independent_inference(tmp_path, scope):
+    transport = call_span(text="transport copy")
+    transport.update(origin="auto_instrumented", scope={"name": "abb.instrumentation.model_relay"})
+    model = call_span(2, text="observed by client")
+    if scope != "target":
+        model.update(origin="auto_instrumented", scope={"name": scope})
+    attempt(tmp_path, [transport, model])
+    result, bundle = build_export(tmp_path)
+    assert result.validation["status"] == "complete"
+    assert [m["output"]["text"] for m in bundle.models] == ["observed by client"]
+
+
 def test_without_a_declared_scope_or_session_the_step_follows_the_turn(tmp_path):
     attempt(tmp_path, [call_span()], scoped=False)
     document = build_export(tmp_path)[0].document
@@ -174,10 +228,14 @@ def test_acp_tool_reports_place_each_run_in_its_own_turn(tmp_path):
     assert answer["native_session_id"] == "root-session"
 
 
-def test_a_missing_parent_span_reports_an_incomplete_export(tmp_path):
+@pytest.mark.parametrize("auxiliary_parent", [False, True])
+def test_a_missing_parent_span_reports_an_incomplete_export(tmp_path, auxiliary_parent):
     # The run span is exported last, when the run ends. Without it the run's tail may be absent too.
-    attempt(tmp_path, [call_span(11, text="", calls=[("call-a", "read", {})], parent=10),
-                       tool_span(12, "call-a", "read", {}, "A", parent=10)])
+    spans = [call_span(11, text="", calls=[("call-a", "read", {})], parent=10),
+             tool_span(12, "call-a", "read", {}, "A", parent=10)]
+    if auxiliary_parent:
+        spans.append(exported_span("runtime.stream", 10, parent=9))
+    attempt(tmp_path, spans)
     result, _ = build_export(tmp_path)
     issue, = [issue for issue in result.validation["issues"] if issue["code"] == "agent_otel_export_incomplete"]
     assert len(issue["record_ids"]) == 2 and result.validation["status"] == "partial"

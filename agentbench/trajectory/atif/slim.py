@@ -80,14 +80,37 @@ def delegation_facts(key, value, context):
 
 
 def model_record(key, value, context):
-    return {"evidence": context["records"][value["id"]]}
+    return {"evidence": context["records"][value["id"]],
+            **_present(native_observation=value.get("native_observation"),
+                       reply_evidence=value.get("reply_evidence"),
+                       context_operation=value.get("context_operation"),
+                       context_update=value.get("context_update"),
+                       prompt_transform=value.get("prompt_transform"),
+                       delivery_transform=value.get("delivery_transform"))}
 
 
 def tool_execution(key, value, context):
     return {"evidence": context["records"][value["id"]],
             **_present(execution_status=value.get("execution_status"),
-                       started_at=value.get("started_at") or value.get("timestamp"),
+                       acp_tool_call_id=value.get("acp_tool_call_id"),
+                       tool_id_protocol=value.get("tool_id_protocol"),
+                       nested_under_span=value.get("nested_under_span"),
+                       parent_tool_call_id=value.get("parent_tool_call_id"),
+                       nested_arguments=value.get("nested_arguments"),
+                       output_source=value.get("output_source"),
+                       executed_arguments=value.get("executed_arguments"),
+                       wire_terminal_failure=value.get("wire_terminal_failure"),
+                       reported_duration_ms=value.get("reported_duration_ms"),
+                       reported_at=value.get("reported_at"),
+                       started_at=None if value.get("reported_at") else value.get("started_at") or value.get("timestamp"),
                        ended_at=value.get("ended_at"))}
+
+
+def standalone_tool_execution(key, value, context):
+    # A linked result already has its call on the model step. A standalone
+    # result needs its own tool name and ID to locate the original execution.
+    return {**tool_execution(key, value, context),
+            **_present(tool_name=value.get("tool_name"), tool_call_id=value.get("tool_call_id"))}
 
 
 def invocation(key, value, context):
@@ -135,16 +158,22 @@ STEP = {
     "marks": keep,                    # reviewer marks: reason and time (see marks.py)
     "sources": keep,                  # which of network / trace / acp recorded the step
     "owner": keep,                    # "unknown": no execution could be shown to own the step
+    "terminal_failure": keep,
 }
 
 TOOL_CALL = {
     "sources": keep,                  # which of trace / acp recorded the call's execution
+    "kind": keep,
+    "evidence": as_pointers,
+    "message_index": keep,            # zero-based position of the tool message in the cited request
 }
 
 OBSERVATION_RESULT = {
     "record_ids": drop,
     "tool_execution": tool_execution,
 }
+
+STANDALONE_RESULT = {**OBSERVATION_RESULT, "tool_execution": standalone_tool_execution}
 
 METRICS = {
     "recorded_usage": drop,           # the official metrics carry the counts
@@ -174,7 +203,7 @@ def _positions(document):
             for call in step.get("tool_calls") or []:
                 yield "tool_call", call, TOOL_CALL
             for result in (step.get("observation") or {}).get("results") or []:
-                yield "observation_result", result, OBSERVATION_RESULT
+                yield "observation_result", result, OBSERVATION_RESULT if result.get("source_call_id") else STANDALONE_RESULT
                 for ref in result.get("subagent_trajectory_ref") or []:
                     yield "subagent_trajectory_ref", ref, {}
 

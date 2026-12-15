@@ -1,21 +1,28 @@
 """Opt-in ACP evidence for executables without an inference span exporter."""
 from datetime import timedelta
 
-from ..contracts import EvidenceIssue
-from .acp_otel import AcpOtelSource
 from agentbench.trajectory.evidence import ACP, NETWORK
+from agentbench.trajectory.evidence.acp import reply_segments
 from agentbench.trajectory.evidence.clock import clock
 from agentbench.trajectory.evidence.network import network_models
+from agentbench.trajectory.integrations import llxprt
+from agentbench.trajectory.integrations.prompts import confirm_prompt, wrapped_prompt
+from ..contracts import EvidenceIssue
+from .acp_otel import AcpOtelSource
 
 
 class AcpWireSource(AcpOtelSource):
     name = "acp_wire"
     require_model_spans = False
 
+    @staticmethod
+    def last_prompt(messages, expected):
+        return messages[-1] if messages else {}
+
     def read_network(self, index):
         # No span clock to estimate. Use the actual request time, even when
         # the first round trip to the interceptor takes less than 140 ms.
-        self.network = network_models(index, lead=timedelta(0))
+        self.network = network_models(index, lead=timedelta(0), version=self.builder_version)
         self.background = []
 
     def validate(self, bundle):
@@ -34,19 +41,28 @@ class AcpWireSource(AcpOtelSource):
         calls = {call.get("id") for model in bundle.models
                  for call in (model.get("client_output") or model["output"]).get("tool_calls") or []}
         for tool in bundle.tools:
-            if (tool["tool_call_id"] not in calls or ACP not in tool["sources"]
+            nested = (bundle.builder_version >= 26 and tool.get("tool_id_protocol") == "dotcraft_code_mode"
+                      and bool(tool.get("parent_tool_call_id")) and tool["parent_tool_call_id"] in calls)
+            if ((tool["tool_call_id"] not in calls and not nested)
+                    or ACP not in tool["sources"]
                     or tool["execution_status"] not in ("succeeded", "error") or tool["outputs"] is None):
                 bundle.issues.append(EvidenceIssue("incomplete_acp_tool", "Missing call or terminal ACP result", [tool["id"]]))
-        _validate_turns(bundle)
+        _validate_turns(bundle, self.last_prompt)
 
 
-def _validate_turns(bundle):
+def _validate_turns(bundle, last_prompt):
     """A successful invocation needs a delivered reply backed by its own wire exchange."""
     from ..replies import record_turn, reply_text, result_matches, turn_scope
     from ..timeline import prompt_starts
 
     starts = prompt_starts(bundle)
+    agent_id = bundle.run.get("agent_id") if bundle.builder_version >= 19 else None
     scopes = [turn_scope(item) for item in bundle.inputs]
+    delivered = {}
+    for segment in reply_segments(bundle.native_events, include_whitespace=True):
+        turn = record_turn({**segment["scope"], "evidence": segment["evidence"]}, bundle.inputs, scopes)
+        if turn is not None:
+            delivered.setdefault(turn, []).append(segment)
     ends = {}
     for event in bundle.native_events:
         if event["event"] == "prompt_completed":
@@ -66,11 +82,31 @@ def _validate_turns(bundle):
         exchanges.sort(key=lambda m: m["clock"]["unix_nano"])
         assigned.update(m["id"] for m in exchanges)
         messages = exchanges[0]["input"].get("messages") or []
-        if not messages or messages[-1].get("role") != "user" or messages[-1].get("content") != item["record"].get("payload"):
+        expected = item["record"].get("payload")
+        last = last_prompt(messages, expected)
+        content = last.get("content")
+        # The OpenAI chat wire can encode a plain prompt as ordered text parts.
+        # An image, file or other additional part is a different payload.
+        if isinstance(content, list) and content and all(isinstance(p, dict) and p.get("type") == "text"
+                                                         and isinstance(p.get("text"), str) for p in content):
+            content = "".join(p["text"] for p in content)
+        if ((last.get("role") != "user" or content != expected)
+                and not wrapped_prompt(bundle, messages, expected)
+                and not confirm_prompt(agent_id, exchanges, expected)):
             bundle.issues.append(EvidenceIssue("unconfirmed_acp_prompt", "First request does not match the prompt", [exchanges[0]["id"]]))
         final = exchanges[-1]
         output = final.get("client_output") or final["output"]
-        if ACP not in final["sources"] or (output.get("text") or "").strip() != reply.strip():
+        delivery = delivered.get(i, [])
+        segments = [part for part in delivery if part["text"].strip()]
+        # Some clients return every visible assistant message in this turn.
+        # Verify each ACP segment against its own ordered wire exchange.
+        spoken = [model for model in exchanges if ACP in model["sources"]]
+        cumulative = (len(segments) > 1 and len(spoken) == len(segments) and spoken[-1] is final
+                      and "".join(part["text"] for part in delivery) == reply
+                      and all(part["evidence"][0] in model["evidence"] for part, model in zip(segments, spoken)))
+        if ACP not in final["sources"] or ((output.get("text") or "").strip() != reply.strip() and not cumulative):
+            if agent_id == "llxprt-code" and llxprt.confirm_delivery(exchanges, delivery, reply):
+                continue
             bundle.issues.append(EvidenceIssue("unconfirmed_acp_reply", "Final model text does not match delivery", [final["id"]]))
     outside = [m["id"] for m in bundle.models if m["id"] not in assigned]
     if outside:

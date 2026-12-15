@@ -22,10 +22,13 @@ the ACP report, else the wire request moved back by ``NETWORK_LEAD``.
 from collections import Counter, defaultdict, deque
 
 from agentbench.observe.tool_links import compatible
+from .atif import BUILDER_VERSION
 from .evidence import ACP, NETWORK, TRACE
 from .evidence.acp import acp_tool, acp_tool_reports, reply_segments
-from .evidence.clock import started
+from .evidence.clock import clock, started
+from .evidence.network import history_matches
 from .evidence.otel import emitted_ids
+from .integrations.acp import ToolIdAdapter
 
 
 def correlate(records, operations):
@@ -112,17 +115,79 @@ def pair_models(trace, network):
     return pairs
 
 
+def _model_tool_ids(reports, models, adapter):
+    """Use a protocol-reported model ID only for a one-to-one identity."""
+    emitters = defaultdict(list)
+    for model in models:
+        output = model.get("client_output") or model["output"]
+        for call in output.get("tool_calls") or []:
+            if isinstance(call.get("id"), str):
+                emitters[call["id"]].append(model)
+    candidates = defaultdict(list)
+    direct = {key[1] for key in reports}
+    for key, events in reports.items():
+        if key[1] in emitters:
+            continue
+        ids = adapter.candidates(key[1], events)
+        if len(ids) == 1:
+            value, = ids
+            if value not in direct and len(emitters[value]) == 1 and all(
+                    compatible(emitters[value][0], e["data"]) for e in events):
+                candidates[value].append(key)
+    return {keys[0]: value for value, keys in candidates.items() if len(keys) == 1}
+
+
 def _text(record):
     text = (record.get("client_output") or record.get("output") or {}).get("text")
     return text.strip() if isinstance(text, str) else ""
 
 
-def merge(models, tools, network, native):
+def _recover_reported_results(tools, network, *, version):
+    """A later request can record the result that a terminal ACP update omitted."""
+    tool_counts = Counter(t.get("tool_call_id") for t in tools)
+    calls = [c for model in network for c in (model.get("client_output") or model["output"]).get("tool_calls") or []]
+    emitted = Counter(c.get("id") for c in calls)
+    by_id = {c.get("id"): c for c in calls}
+    missing = {t["tool_call_id"]: t for t in tools if t.get("tool_call_id")
+               and t.get("outputs") is None and ACP in t["sources"]
+               and t.get("execution_status") in ("succeeded", "error")
+               and emitted[t["tool_call_id"]] == tool_counts[t["tool_call_id"]] == 1}
+    if not missing:
+        return
+    results = defaultdict(list)
+    conflicts = set()
+    for model in network:
+        if (model.get("raw_request") or {}).get("truncated"):
+            continue
+        messages = model["input"].get("messages") or []
+        for position, message in enumerate(messages):
+            if not isinstance(message, dict) or message.get("role") != "tool":
+                continue
+            call_id, value = message.get("tool_call_id"), message.get("content")
+            if isinstance(call_id, str) and call_id in missing and value is not None:
+                tool = missing[call_id]
+                finished, requested = clock(tool.get("ended_at")), clock(model.get("timestamp"))
+                if finished and requested and finished["unix_nano"] <= requested["unix_nano"] and compatible(tool, model):
+                    if version >= 13 and not history_matches(messages, position, by_id[call_id]):
+                        conflicts.add(call_id)
+                        continue
+                    results[call_id].append((value, model["evidence"][0]))
+    for call_id, entries in results.items():
+        value, ref = entries[0]
+        if call_id not in conflicts and all(other == value for other, _ in entries):
+            tool = missing[call_id]
+            tool.update(outputs=value, output_source="model_request_tool_message")
+            tool["evidence"].append(ref)
+            tool["sources"].append(NETWORK)
+
+
+def merge(models, tools, network, native, *, tool_ids=ToolIdAdapter(), version=BUILDER_VERSION,
+          model_pairs=pair_models):
     """Fold the wire and ACP records into the exported ones, in place."""
     for record in models + tools:
         record["sources"] = [TRACE]
     paired = set()
-    for record, wire in pair_models(models, network):
+    for record, wire in model_pairs(models, network):
         paired.add(wire["id"])
         record["sources"] = [NETWORK, TRACE]
         record["call_id"] = record.get("call_id") or wire["call_id"]
@@ -130,23 +195,51 @@ def merge(models, tools, network, native):
             record["ambiguous_tool_ids"] = wire["ambiguous_tool_ids"]
         record["evidence"] = [*record["evidence"], *wire["evidence"]]
     models.extend(wire for wire in network if wire["id"] not in paired)
-    reports = acp_tool_reports(native)
+    if tool_ids.identify_nested:
+        tool_ids.identify_nested(tools, network)
+    reports = acp_tool_reports(native, split_invocations=tool_ids.split_invocations)
+    aliases = _model_tool_ids(reports, models, tool_ids) if version >= 12 else {}
     used = set()
     for tool in tools:
-        matches = [key for key, events in reports.items() if key[1] == tool.get("tool_call_id")
+        if tool.get("nested_under_span"):
+            continue
+        matches = [key for key, events in reports.items() if aliases.get(key, key[1]) == tool.get("tool_call_id")
                    and all(compatible(tool, event["data"]) for event in events)]
         # One session reported this call: it is the same execution.
         if len(matches) == 1 and not tool.get("identity_conflicts"):
             used.add(matches[0])
+            if matches[0] in aliases:
+                tool["acp_tool_call_id"] = matches[0][1]
+                if tool_ids.protocol:
+                    tool["tool_id_protocol"] = tool_ids.protocol
+                    tool["evidence"].extend(tool_ids.witnesses.get(matches[0], []))
             tool["sources"] = [TRACE, ACP]
             tool["evidence"] = [*tool["evidence"], *(ref for event in reports[matches[0]] for ref in event.get("evidence", []))]
     known = {tool.get("tool_call_id") for tool in tools}
     # A call id an exported tool carries but could not be matched to stays with that tool.
-    tools.extend(acp_tool(session, call_id, events) for (session, call_id), events in reports.items()
-                 if (session, call_id) not in used and call_id not in known)
+    for key, events in reports.items():
+        session, call_id = key[:2]
+        if key in used or aliases.get(key, call_id) in known:
+            continue
+        tool = acp_tool(session, call_id, events)
+        if key in aliases:
+            tool.update(acp_tool_call_id=call_id, tool_call_id=aliases[key])
+            if tool_ids.protocol:
+                tool["tool_id_protocol"] = tool_ids.protocol
+                tool["evidence"].extend(tool_ids.witnesses.get(key, []))
+        tools.append(tool)
+    if version >= 12:
+        _recover_reported_results(tools, network, version=version)
+    if version >= 24 and tool_ids.executions:
+        tools.extend(tool_ids.executions(models, tools))
+    for tool in tools:
+        if tool.get("output_source") == "model_request_tool_message" and NETWORK not in tool["sources"]:
+            tool["sources"].append(NETWORK)
     for segment in reply_segments(native):
         session = segment["session"]
+        # An internal context operation never delivers a reply to the ACP client.
         said = [model for model in _in_order(models) if ACP not in model["sources"]
+                and not model.get("context_operation")
                 and _text(model) == segment["text"].strip() and compatible(model, {"native_session_id": session})]
         if not said:
             continue

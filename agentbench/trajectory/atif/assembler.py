@@ -67,14 +67,18 @@ def assemble_atif(bundle, graph, provenance):
     for link in graph.delegations:
         delegation_by_tool.setdefault(link.tool_id, []).append(link)
 
+    frozen = (bundle.target.get("runtime") or {}).get("atif") or {}
+    show_unassigned = bundle.exported_steps or (
+        bundle.source == "langfuse" and provenance.get("builder_version", 0) >= 13
+        and frozen.get("unassigned_steps") is True)
+
     def placed(record):
         """Where a record's step goes, and what the step says about it.
 
-        A source that merges every record keeps the ones no execution could be
-        shown to own: they stand in the root trajectory, marked as unknown."""
+        A visible orphan stands in the root without acquiring root ownership."""
         owner = graph.owners[record["id"]]
         noted = {"sources": list(record["sources"])} if record.get("sources") else {}
-        if owner is None and bundle.exported_steps:
+        if owner is None and show_unassigned:
             return graph.root_id, {**noted, "owner": "unknown"}
         return owner, noted
 
@@ -91,12 +95,18 @@ def assemble_atif(bundle, graph, provenance):
         output = model.get("client_output") or model["output"]
         call_output = model.get("client_output") or model.get("framework_output") or output
         calls, observations = [], []
+        if model.get("terminal_failure"):
+            noted["terminal_failure"] = model["terminal_failure"]
         for call in call_output.get("tool_calls") or output.get("tool_calls") or []:
             if not call.get("id") or not call.get("name") or not isinstance(call.get("arguments"), dict):
                 issues.append(EvidenceIssue("incomplete_tool_call", "Tool call cannot be represented as complete ATIF arguments", [model["id"]]))
                 continue
-            executed = []
+            executed, annotation = [], {}
             for relation in graph.tool_relations[model["id"]]:
+                if relation["tool_call_id"] == call["id"] and relation["status"] in ("structured_output", "result_observed"):
+                    annotation = {"kind": relation["status"], "evidence": relation["evidence"]}
+                    if "message_index" in relation:
+                        annotation["message_index"] = relation["message_index"]
                 if relation["tool_call_id"] == call["id"] and relation["status"] == "exact":
                     for tid in relation["interaction_ids"]:
                         if graph.owners[tid] == graph.owners[model["id"]] and tid not in attached:
@@ -104,8 +114,10 @@ def assemble_atif(bundle, graph, provenance):
                             attached.add(tid)
                             executed.extend(tools[tid].get("sources") or [])
             # The records that saw this call executed.
+            if executed:
+                annotation["sources"] = list(dict.fromkeys(executed))
             calls.append(ToolCall(tool_call_id=call["id"], function_name=call["name"], arguments=call["arguments"],
-                                  extra={"abb": {"sources": list(dict.fromkeys(executed))}} if executed else None))
+                                  extra={"abb": annotation} if annotation else None))
         reasoning = output.get("reasoning")
         timing = operation_time(model)
         step = Step(step_id=1, source="agent", timestamp=timing["start_time"] if timing else None,
@@ -123,7 +135,8 @@ def assemble_atif(bundle, graph, provenance):
         pending[owner].append((order(tool, timing), tool["id"],
             Step(step_id=1, source="agent", timestamp=timing["start_time"] if timing else None, message="",
                  observation=Observation(results=[observed(tool)]),
-                 extra={"abb": {"kind": "independent_tool", "association": "unlinked", **noted}})))
+                 extra={"abb": {"kind": "independent_tool",
+                                "association": "nested" if tool.get("parent_tool_call_id") else "unlinked", **noted}})))
 
     from .replies import root_steps
     from .timeline import timeline_steps

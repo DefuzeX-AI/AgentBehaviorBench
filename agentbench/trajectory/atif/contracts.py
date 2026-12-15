@@ -100,6 +100,8 @@ class EvidenceBundle:
     reply_steps: bool = True
     exported_steps: bool = False
     coverage: dict = field(default_factory=dict)
+    builder_version: int = 0
+    interrupted_emissions: list = field(default_factory=list)
 
 
 @dataclass

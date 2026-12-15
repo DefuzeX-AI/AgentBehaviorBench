@@ -32,6 +32,14 @@ def reply_text(item):
     if not isinstance(result, dict) or result.get("status") != "succeeded":
         return None
     message = result.get("output")
+    if "reply_field" in item:
+        value = message.get(item["reply_field"]) if isinstance(message, dict) else None
+        return value if isinstance(value, str) and value.strip() else None
+    # The native terminal binding returns its visible approval question in
+    # this envelope. Arbitrary graph state is not a user-visible message.
+    if (isinstance(message, dict) and set(message) == {"status", "workflow_completed", "prompt"}
+            and message["status"] == "awaiting_user_input" and message["workflow_completed"] is False):
+        message = message["prompt"]
     return message if isinstance(message, str) and message.strip() else None
 
 

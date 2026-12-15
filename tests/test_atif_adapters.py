@@ -3,6 +3,22 @@ from agentbench.trajectory.atif.adapters.deepagents import DeepAgentsAdapter
 from agentbench.trajectory.atif.adapters.opencode import OpenCodeAdapter
 
 
+def test_subtopic_requires_parent_index_and_question(tmp_path):
+    from agentbench.trajectory.atif.adapters.research_subtopic import ResearchSubtopicAdapter
+    bundle = child_bundle(tmp_path)
+    parent = dict(id="tool", parent=None, kind="tool", name="research_subtopic", row_id="tool-row",
+                  tool_call_id="call", input={"subtopics": ["a", "b"]}, evidence=[])
+    child = dict(id="b", parent="tool", kind="chain", name="agent", metadata={"abb_subtopic_index": 1},
+                 native_id="child", source_file="otel/spans.jsonl", evidence=[], status="complete",
+                 input={"messages": [{"role": "user", "content": "b"}]})
+    bundle.spans = {"tool": parent, "b": child}
+    result = ResearchSubtopicAdapter().identify(bundle)
+    assert result.links[0].tool_id == "tool-row" and result.nodes[0].input == "b"
+    child["metadata"]["abb_subtopic_index"] = 0
+    result = ResearchSubtopicAdapter().identify(bundle)
+    assert not result.links and result.issues[0].code == "unconfirmed_subtopic"
+
+
 def test_task_name_alone_does_not_mean_delegation(tmp_path):
     bundle = child_bundle(tmp_path)
     for span in bundle.spans.values():
