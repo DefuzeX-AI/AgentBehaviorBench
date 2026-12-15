@@ -126,7 +126,7 @@ async def execute(root: Path, request: Path, output: Path, *, session=None):
         with span('Load Agent adapter', kind='preparation'):
             adapter = session.load(root, envelope)
         capture = getattr(session, "capture", None)
-        if capture and capture.config.profile == "langfuse-auto":
+        if capture and capture.config.profile == "langfuse-auto" and envelope["framework"] == "langgraph":
             observed.callbacks = [capture.handler] if capture.handler is not None else []
             config["metadata"].update({f"abb_{key}": value for key, value in context.items()})
         config = observed.config(config)

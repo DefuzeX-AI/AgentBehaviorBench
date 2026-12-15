@@ -862,6 +862,13 @@ class DockerRuntime:
         try:
             arguments = [kind, "rm", *(["--force"] if kind == "container" else []), name]
             removed = self._commands.run(arguments, cleanup=True, timeout=15, deadline=deadline)
+            # A container started with auto-removal can still be disappearing
+            # after its process exits. Confirm absence within this resource's
+            # existing deadline rather than marking the finished run failed.
+            while (kind == "container" and removed.returncode and deadline.remaining()
+                   and f"removal of container {name} is already in progress" in (removed.stderr or "").lower()):
+                time.sleep(min(0.25, deadline.remaining()))
+                removed = self._commands.run(arguments, cleanup=True, timeout=15, deadline=deadline)
             if removed.returncode != 0:
                 # An interrupted creation may have left nothing. Only explicit
                 # absence is success; daemon/network errors must remain visible.

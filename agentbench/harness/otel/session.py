@@ -48,6 +48,10 @@ class CaptureSession:
         elif self.receiver:
             if self.config.profile == "langfuse-auto":
                 from .profiles.langfuse import local_client
+                if self.config.endpoint_env:
+                    # A binding that launches a separate native server can opt in
+                    # to passing this Case's loopback receiver to that process.
+                    self._export_environment()
                 try:
                     self.langfuse, self.handler = local_client(
                         self.receiver.endpoint, agent_id, self.config.capture_content)

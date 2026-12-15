@@ -221,6 +221,8 @@ class ChatSession:
         number = len(self.turns) + 1
         mailbox.post(mailbox.turn_path(self.inputs, number), mailbox.turn(number, value))
         folder = mailbox.step_directory(self.directory, number)
+        turn = {"turn": number, "status": "running", "directory": folder.relative_to(self.directory).as_posix()}
+        self.turns.append(turn)
         path = folder / "result.json"
         deadline = time.monotonic() + self.turn_timeout
         while not path.is_file():
@@ -231,8 +233,7 @@ class ChatSession:
                 raise ChatError(f"Agent did not answer turn {number} within {self.turn_timeout:g} s")
             time.sleep(self.poll)
         result = json.loads(path.read_text(encoding="utf-8"))
-        self.turns.append({"turn": number, "status": result.get("status"),
-                           "directory": folder.relative_to(self.directory).as_posix()})
+        turn["status"] = result.get("status")
         return result
 
     def add_path(self, source, directory=None):
@@ -282,23 +283,31 @@ class ChatSession:
         run = self.run
         if run is None:
             return None
+        pending = self.turns and self.turns[-1]["status"] == "running"
+        if pending and status == "succeeded":
+            status = "failed"
+            error = error or f"Turn {self.turns[-1]['turn']} did not return a result"
         if self.session is not None:
             try:
-                if status == "succeeded":
+                # A worker-reported timeout has a terminal result and can flush.
+                # A host-side deadline can expire while the worker is still busy.
+                idle_failure = (status == "failed" and self.turns and not pending
+                                and self.turns[-1]["status"] in {"failed", "timeout", "aborted", "cancelled"})
+                if status == "succeeded" or idle_failure:
                     mailbox.post(mailbox.end_path(self.inputs), {"schema": mailbox.SCHEMA, "end": True})
                     try:
                         run["exit_code"] = code = self.session.wait(timeout=SHUTDOWN_SECONDS)
                     except subprocess.TimeoutExpired:
-                        status, error = "failed", f"Chat worker did not stop within {SHUTDOWN_SECONDS} s"
+                        status, error = "failed", error or f"Chat worker did not stop within {SHUTDOWN_SECONDS} s"
                     else:
                         if code != 0:
-                            status, error = "failed", f"Chat worker exited {code}"
+                            status, error = "failed", error or f"Chat worker exited {code}"
                         else:
                             run["host_trace_validation"] = "failed"
                             self.session.validate_trace(self.checkpoint)
                             run["host_trace_validation"] = "succeeded"
             except Exception as exc:  # noqa: BLE001 - records are kept and reported
-                status, error = "failed", f"{type(exc).__name__}: {exc}"
+                status, error = "failed", error or f"{type(exc).__name__}: {exc}"
             finally:
                 try:
                     self.session.close()
@@ -307,6 +316,8 @@ class ChatSession:
                 atomic_json(self.directory / "diagnostics.json", {
                     "returncode": self.session.returncode, "stdout": self.session.stdout,
                     "stderr": self.session.stderr})
+        if pending:
+            self.turns[-1]["status"] = "interrupted" if status == "interrupted" else "failed"
         run["status"] = status
         if error:
             run["error"] = error
