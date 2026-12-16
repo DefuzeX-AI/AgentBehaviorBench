@@ -19,7 +19,7 @@ from . import ownership
 
 SECRET_PREFIX = "defuzex-model-interceptor-"
 # Only names this runtime generates are ever removed, whatever their labels say.
-_NAME = re.compile(r"defuzex-[0-9a-f]{32}-(agent|interceptor|egress-observer|egress|mounts)")
+_NAME = re.compile(r"defuzex-[0-9a-f]{32}-(agent|interceptor|egress-observer|egress|mounts|offline-runner)")
 _SECRET = re.compile(re.escape(SECRET_PREFIX) + r"([0-9a-f]{12})-")
 _LISTINGS = (
     ("container", ["ps", "--all", "--filter", "label=abb.role", "--format",
@@ -85,6 +85,8 @@ def remove(commands, orphans, *, timeout: float = 30) -> ReapReport:
     report = ReapReport()
     for orphan in sorted(orphans, key=lambda item: item.kind != "container"):
         arguments = [orphan.kind, "rm", *(["--force"] if orphan.kind == "container" else []), orphan.name]
+        if orphan.kind == "container" and orphan.name.endswith("-offline-runner"):
+            arguments.insert(-1, "--volumes")
         try:
             removed = commands.run(arguments, cleanup=True, timeout=timeout)
             done = removed.returncode == 0

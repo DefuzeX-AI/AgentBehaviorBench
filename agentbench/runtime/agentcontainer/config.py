@@ -43,6 +43,7 @@ class ResourceLimits:
     pids_limit: int | None = None
     gpus: int = 0
     model_cache: bool = False
+    offline_runner: bool = False
 
     @classmethod
     def from_table(cls, table) -> "ResourceLimits":
@@ -50,7 +51,7 @@ class ResourceLimits:
             return cls()
         if not isinstance(table, dict):
             raise ContainerConfigurationError("Manifest field [runtime.resources] must be a table")
-        unknown = sorted(set(table) - {"cpus", "memory", "pids_limit", "gpus", "model_cache"})
+        unknown = sorted(set(table) - {"cpus", "memory", "pids_limit", "gpus", "model_cache", "offline_runner"})
         if unknown:
             raise ContainerConfigurationError("Unknown runtime.resources field: " + ", ".join(unknown))
         cpus, memory, pids = table.get("cpus"), table.get("memory"), table.get("pids_limit")
@@ -74,8 +75,11 @@ class ResourceLimits:
         model_cache = table.get("model_cache", False)
         if type(model_cache) is not bool:
             raise ContainerConfigurationError("runtime.resources.model_cache must be a boolean")
+        runner = table.get("offline_runner", False)
+        if type(runner) is not bool:
+            raise ContainerConfigurationError("runtime.resources.offline_runner must be a boolean")
         return cls(cpus=cpus, memory=memory, pids_limit=pids, gpus=gpus,
-                   model_cache=model_cache)
+                   model_cache=model_cache, offline_runner=runner)
 
 
 @dataclass(frozen=True, slots=True)

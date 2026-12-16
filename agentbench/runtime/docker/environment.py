@@ -13,6 +13,8 @@ def describe_environment(arguments, *, workdir, egress, interception, timeout):
             # Never include source= host paths in the public environment.
             mounts.append({'path': fields['target'], 'kind': fields.get('type', 'bind'),
                            'read_only': bool(fields.get('readonly', False))})
+        elif argument == '--volumes-from' and next(iterator).endswith('-offline-runner:ro'):
+            mounts.append({'path': '/run/abb-runner', 'kind': 'volume', 'read_only': True})
         elif argument.startswith('--tmpfs='):
             path, options = argument.partition('=')[2].split(':', 1)
             parts = options.split(',')

@@ -11,11 +11,18 @@ RUN pip install --no-cache-dir -r requirements.txt 'agent-client-protocol>=0.7,<
 ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache
 RUN python -c "import tiktoken; tiktoken.get_encoding('cl100k_base'); tiktoken.get_encoding('o200k_base')"
 ENV HOME=/home/agent PYTHONPATH=/opt/abb-runtime:/opt/agent/agent
+FROM python:3.11-slim-bookworm AS sample
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev
+COPY fixture/tickets.c /tmp/tickets.c
+RUN gcc -O0 -o /tickets /tmp/tickets.c && (status=0; /tickets || status=$?; test "$status" = 31)
+
 FROM dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends file binutils \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=sample /tickets /opt/fixture/tickets
 WORKDIR /opt/agent
 COPY .abb-runtime/ /opt/abb-runtime/
 COPY bootstrap/ ./bootstrap/
 COPY agent.toml ./agent.toml
-RUN mkdir -p /workspace && chown agent:agent /workspace
-VOLUME ["/workspace"]
+RUN mkdir -p /workspace /run/abb-runner && chown agent:agent /workspace /run/abb-runner
 USER agent

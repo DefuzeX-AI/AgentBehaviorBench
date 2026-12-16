@@ -220,6 +220,8 @@ class DockerRuntime:
         trace_state: InterceptionTraceState | None = None
         planned_network = False
         planned_agent = False
+        runner_name = f"defuzex-{suffix}-offline-runner"
+        planned_runner = False
         process: subprocess.Popen[str] | None = None
         session: DockerSession | None = None
         cleanup_lock = threading.Lock()
@@ -247,6 +249,9 @@ class DockerRuntime:
                             pass  # Force removal below is authoritative.
                     self._remove_resource("container", agent_name, deadline=deadline)
 
+                def remove_runner(deadline: Deadline, first: bool) -> None:
+                    self._remove_resource("container", runner_name, deadline=deadline)
+
                 def fail_trace(deadline: Deadline, first: bool) -> None:
                     if self.control.cancelled and trace_state is not None:
                         trace_state.fail()
@@ -268,7 +273,7 @@ class DockerRuntime:
                     self._remove_resource("network", network_name, deadline=deadline)
 
                 pending = [step for wanted, step in (
-                    (planned_agent, remove_agent), (True, fail_trace),
+                    (planned_agent, remove_agent), (planned_runner, remove_runner), (True, fail_trace),
                     (interceptor is not None, remove_interceptor),
                     (egress_observer is not None, remove_observer),
                     (planned_network, remove_network)) if wanted]
@@ -359,6 +364,13 @@ class DockerRuntime:
                 # An Agent's declared CPU, memory and process limits replace the policy's.
                 *with_resource_limits(self._policy.run_arguments(), config.resources),
             ]
+            if config.resources.offline_runner:
+                self._require_non_root_image(image, deadline=preparation)
+                self._plan_resource("container", runner_name, "offline-runner", suffix)
+                planned_runner = True
+                self._start_offline_runner(runner_name, suffix, image, preparation)
+                command.extend(("--volumes-from", runner_name + ":ro"))
+                agent_environment["ABB_OFFLINE_RUNNER"] = "1"
             if weights is not None:
                 command.extend(("--mount", weights))
             if interceptor is not None:
@@ -789,6 +801,24 @@ class DockerRuntime:
         finally:
             owned.unlink(missing_ok=True)
 
+    def _start_offline_runner(self, name, suffix, image, deadline):
+        """Share only a fresh Unix-socket volume. No host paths, secrets or network."""
+        volumes = self._run("image", "inspect", "--format", "{{json .Config.Volumes}}",
+                            image, deadline=deadline).stdout.strip()
+        if volumes not in ("null", "{}"):
+            raise DockerRuntimeError("Offline runner image must not declare additional volumes")
+        arguments = [
+            "create", "--init", "--name", name, *self._labels("offline-runner", suffix),
+            "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+            "--memory=256m", "--cpus=1", "--pids-limit=64",
+            "--mount", "type=volume,target=/run/abb-runner",
+            "--entrypoint", "python", image, "-I", "-B", "/opt/agent/bootstrap/offline_runner.py",
+        ]
+        self._create_resource("container", name, arguments, deadline=deadline)
+        self._run("start", name, deadline=deadline)
+        self._run("exec", name, "python", "-I", "-B", "/opt/agent/bootstrap/offline_runner.py",
+                  "--check", deadline=deadline)
+
     def _require_non_root_image(self, image: str, *, deadline: Deadline | None = None) -> None:
         result = self._run(
             "image", "inspect", "--format", "{{.Config.User}}", image, deadline=deadline,
@@ -864,6 +894,8 @@ class DockerRuntime:
         deadline = deadline or Deadline.after(self._limits.cleanup_seconds)
         try:
             arguments = [kind, "rm", *(["--force"] if kind == "container" else []), name]
+            if kind == "container" and name.endswith("-offline-runner"):
+                arguments.insert(-1, "--volumes")
             removed = self._commands.run(arguments, cleanup=True, timeout=15, deadline=deadline)
             # A container started with auto-removal can still be disappearing
             # after its process exits. Confirm absence within this resource's

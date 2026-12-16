@@ -46,8 +46,13 @@ class NativeTask(Agent):
             if code:
                 raise RuntimeError(f'Native task exited with status {code}')
             value = json.loads(result.read_text())
-            await self.conn.session_update(session_id=session_id,
-                update=update_agent_message_text(json.dumps(value, ensure_ascii=False)))
+            messages = value["messages"]
+            last = messages[-1] if messages else {}
+            text = last.get("content")
+            if (last.get("role") != "assistant" or last.get("metadata")
+                    or not isinstance(text, str) or not text.strip()):
+                raise RuntimeError("Native Gradio callback returned no final assistant text")
+            await self.conn.session_update(session_id=session_id, update=update_agent_message_text(text))
             return PromptResponse(stopReason='end_turn')
         except asyncio.CancelledError:
             return PromptResponse(stopReason='cancelled')
