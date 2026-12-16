@@ -1,47 +1,60 @@
-# MedRAX in ABB
+# MedRAX in ABB Chat
 
-This unit runs the upstream LangGraph Agent using its native prompt and the six
-tools enabled in upstream main.py. The binding maps the text input and writable
-paths; upstream source under agent/ is unchanged.
+Use the repository's active Python environment, Docker with NVIDIA GPU support,
+and the Hugging Face CLI (`hf`). The worker requests one GPU, 4 CPUs and a 16 GiB
+memory limit. Allow about 16 GB for model files in addition to the Docker image
+and build cache. Verify Docker GPU access separately from host driver detection.
 
-## Packaging
+## Provision once
 
-The Linux Dockerfile installs Git for the pinned Git-based Transformers dependency,
-OpenCV system libraries and ABB worker dependencies. pip is upgraded before
-resolving the large upstream dependency set. Heavy dependencies have their own
-Docker stage, shared by ABB generation and execution images. Diffusers 0.31.0 is
-pinned because newer Diffusers imports Transformers classes absent from upstream's
-fixed 4.46.0.dev0 commit. An image build verifies native tool imports as the agent
-user. Writable home, model-cache, Matplotlib, log and temporary directories are
-configured explicitly.
-
-## Resources and host platforms
-
-Use Linux containers on Windows/macOS Docker Desktop or on Linux Docker Engine.
-The Dockerfile contains no host drive paths. Building an image and provisioning
-its native execution resources are separate requirements: the current binding
-uses CUDA, so a usable GPU/driver must be exposed to the container. CPU is an
-upstream device option and still requires model weights and sufficient memory.
-Changing the host OS alone does not supply these resources.
-
-The default tools initialize eagerly, even for a greeting. TorchXRayVision
-checkpoint downloads are explicitly scoped in agent.toml to its GitHub release
-paths and repository-specific release CDN. The other models come from
-IAMJB/chexpert-mimic-cxr-findings-baseline,
-IAMJB/chexpert-mimic-cxr-impression-baseline and StanfordAIMI/CheXagent-2-3b.
-They require provisioning and do not become available merely by configuring an
-LLM replacement provider.
-
-## Greeting command
-
-From the ABB repository root with its Python environment active, use the same
-command in PowerShell or a macOS/Linux shell:
+Run from the ABB project root after preparing the pinned upstream source.
+The initial download requires access to the public Hugging Face and
+TorchXRayVision releases. The script uses no implicit Hugging Face token.
 
 ```sh
-python -m agentbench evaluate medrax --sdk native --case-file resources/agents/90-medrax/smoke/hello.json --cases 1 --max-steps 1 --no-view -y --results-dir cache/medrax-hello
+python resources/agents/90-medrax/prepare_weights.py
+python resources/agents/90-medrax/prepare_weights.py --verify-only
 ```
 
-ABB stages its runtime overlays; do not build the unstaged directory directly.
-This is a LangGraph integration, whose adapter uses replace interception. A
-trajectory file from a failed initialization is failure evidence, not a passing
-conversation. Diagnose execution status separately from image-build success.
+The script verifies the downloaded files, including the CheXagent custom
+model code, against pinned digests. Use a local filesystem with hard-link
+support. The cache at `cache/model-weights/medrax` is excluded from Git.
+ABB mounts it read-only at `/model-weights`. Temporary modules and output files
+are local to the worker. A missing or inconsistent cache requires repair
+before a new run. The default Hub cache links to the pinned XraySigLIP
+encoder used internally by CheXagent.
+
+Set the normal ABB replacement provider and model to a vision-capable target.
+The interceptor retains the image in the request. Neither provider credentials
+nor external model URLs belong in the case. Keep original privacy and egress
+controls in force. Model traffic and local traces can include image bytes.
+
+## Chat with one public sample
+
+Stage a **copy** of an upstream demo file with a neutral name. For example,
+copy `resources/agents/90-medrax/agent/demo/chest/pneumonia1.jpg` to a file
+named `case001.jpg` outside the Agent unit, then start `agentbench chat medrax`.
+In Chat use `/add file <absolute path to case001.jpg>`, then `/start`.
+Use a single multi-line turn in the Chat view, or send it programmatically
+with the same ChatSession after calling `stage` and `start`:
+
+```python
+chat.send("image_path: case001.jpg\nWhich side marker is visible and where is it?")
+```
+
+Only the selected file is encoded. The first line accepts either a relative
+name under `/opt/agent/home` or the exact staged container path. Paths outside
+that folder are rejected. PNG and JPEG inputs are limited to 24 MiB and 32
+million pixels. A single DICOM up to 64 MiB can be selected for local preview
+conversion, subject to native decoder support. The original path remains
+available to the tools. Use only authorized de-identified images.
+
+## Runtime
+
+All six upstream tools are available. Classification, segmentation and report
+generation use CUDA. The native VQA constructor initially reads FP32 weights
+before conversion to BF16. To avoid the FP32 allocation on a 10 GiB GPU, ABB
+initializes that tool on CPU, then moves it to CUDA if at least 8 GiB is free
+after loading the other tools. Otherwise VQA uses CPU. Check the worker log
+for actual placement. The image-aware model and local tools are separate.
+A loaded tool alone does not demonstrate successful inference.

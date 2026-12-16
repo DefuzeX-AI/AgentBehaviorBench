@@ -194,6 +194,9 @@ def read_evidence(directory, *, allow_incomplete=False, include_network=True, ru
         failures = Counter(m["terminal_failure"]["status"] for m in models if m.get("terminal_failure"))
         if failures:
             bundle.coverage["recorded_model_failures"] = dict(failures)
+    if builder_version >= 27 and source.name == "langgraph" and agent_id == "medrax":
+        from agentbench.trajectory.integrations.medrax import bind_tool_ids
+        bind_tool_ids(bundle)
     if builder_version >= 13 and isinstance(source, LangfuseSource):
         source.bind_tool_ids(bundle)
         from .sources.response_coverage import check_responses

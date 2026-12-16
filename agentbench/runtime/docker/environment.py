@@ -19,7 +19,7 @@ def describe_environment(arguments, *, workdir, egress, interception, timeout):
             mounts.append({'path': path, 'kind': 'tmpfs', 'read_only': 'ro' in parts,
                            'executable': 'noexec' not in parts,
                            'size': next((part[5:] for part in parts if part.startswith('size=')), None)})
-        elif argument.startswith(('--cpus=', '--memory=', '--pids-limit=')):
+        elif argument.startswith(('--cpus=', '--memory=', '--pids-limit=', '--gpus=')):
             key, value = argument[2:].split('=', 1)
             values[key] = value
     values['timeout_seconds'] = timeout

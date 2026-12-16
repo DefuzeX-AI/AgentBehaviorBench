@@ -10,25 +10,17 @@ Use the repository setup instructions and Docker. Source preparation retrieves
 and verifies the pinned Git tree before building the Go 1.26.2 binary. The ignored
 `agent/` directory is generated source, never a committed integration artifact.
 
-Provide `DEEPSEEK_API_KEY` through the private environment file. Select
-`--model deepseek-v4-pro` explicitly. The launcher requires runtime-selected
-DeepSeek provider, model, endpoint and credentials and maps them into the native
-server's environment. It does not substitute another provider or rename a model.
+With the default ACP replacement policy, select the inference provider and model
+using the [shared settings](../../../docs/Model-Selection.md). For example, an
+OpenRouter target needs only its own model and key. Whale accepts a limited set
+of model names, so the client profile uses `deepseek-v4-pro` and the native
+Chat Completions transport. The client receives a proxy token. The interceptor
+uses the actual selected model and its credential. Both model IDs are recorded
+in run provenance. An unavailable target fails without fallback.
 
-At the 2026-10-26 authenticated model-catalog check, the service exposed
-`deepseek-flash` and `deepseek-v4-pro`; the pinned ACP server accepts
-`deepseek-v4-flash` and `deepseek-v4-pro`. Only their exact intersection is enabled.
-The default `deepseek-flash` therefore fails clearly. Native `WHALE_API=auto`
-selects Chat Completions for Pro. The `[model] provider = "deepseek"` pin keeps the
-provider restriction while the runtime supplies the selected model through
-`ABB_AGENT_MODEL_*`. Interception observes that actual protocol using
-runtime-owned routes; no Responses translation is introduced.
-
-The registry entry stays disabled and `adapting`. For a bounded evaluation, copy
-its entry into a temporary registry beneath `resources/`, set `enabled=true`, and
-run the documented `agentbench evaluate` command with that registry and explicit
-model selection. Keep the tracked registry unchanged. No credentials belong in
-this directory, a report, or an evidence archive.
+Observe mode performs no replacement. In that mode select the DeepSeek provider
+and `deepseek-v4-pro` with a valid `DEEPSEEK_API_KEY`. Other selections fail
+before launch. Keep credentials out of this directory and of evidence archives.
 
 ## Capability boundary
 

@@ -1,5 +1,5 @@
 ---
-agent_description: Whale's pinned native ACP coding assistant with DeepSeek V4 Pro and its native filesystem, shell, planning and search tools.
+agent_description: Whale's pinned native ACP coding assistant with its native filesystem, shell, planning and search tools.
 input_type: text
 strategy_group:
   schema_version: kuma.strategy_group_selection.v1

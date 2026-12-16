@@ -34,13 +34,15 @@ MEMORY_BOUNDS_MIB = (256, 16 * 1024)
 class ResourceLimits:
     """Container limits an Agent declares in ``[runtime.resources]``.
 
-    Each value replaces the same limit of the shared container policy for this
-    Agent only; ``None`` keeps the policy's value. The policy's other settings
-    (dropped capabilities, no new privileges, tmpfs mounts) are not configurable.
+    CPU, RAM and PID limits default to the shared policy. A single GPU and a
+    read-only per-Agent model cache are opt-in. Capability, privilege and
+    tmpfs controls stay fixed.
     """
     cpus: float | None = None
     memory: str | None = None
     pids_limit: int | None = None
+    gpus: int = 0
+    model_cache: bool = False
 
     @classmethod
     def from_table(cls, table) -> "ResourceLimits":
@@ -48,7 +50,7 @@ class ResourceLimits:
             return cls()
         if not isinstance(table, dict):
             raise ContainerConfigurationError("Manifest field [runtime.resources] must be a table")
-        unknown = sorted(set(table) - {"cpus", "memory", "pids_limit"})
+        unknown = sorted(set(table) - {"cpus", "memory", "pids_limit", "gpus", "model_cache"})
         if unknown:
             raise ContainerConfigurationError("Unknown runtime.resources field: " + ", ".join(unknown))
         cpus, memory, pids = table.get("cpus"), table.get("memory"), table.get("pids_limit")
@@ -66,7 +68,14 @@ class ResourceLimits:
             if not MEMORY_BOUNDS_MIB[0] <= mebibytes <= MEMORY_BOUNDS_MIB[1]:
                 raise ContainerConfigurationError(
                     'runtime.resources.memory must be a size such as "512m" or "4g", from 256m to 16g')
-        return cls(cpus=cpus, memory=memory, pids_limit=pids)
+        gpus = table.get("gpus", 0)
+        if type(gpus) is not int or gpus not in (0, 1):
+            raise ContainerConfigurationError("runtime.resources.gpus must be 0 or 1")
+        model_cache = table.get("model_cache", False)
+        if type(model_cache) is not bool:
+            raise ContainerConfigurationError("runtime.resources.model_cache must be a boolean")
+        return cls(cpus=cpus, memory=memory, pids_limit=pids, gpus=gpus,
+                   model_cache=model_cache)
 
 
 @dataclass(frozen=True, slots=True)

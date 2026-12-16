@@ -177,6 +177,7 @@ class DockerRuntime:
             environ=self._environ,
             model_provider=self._model_provider,
         )
+        weights = _model_cache_mount(config.agent_id) if config.resources.model_cache else None
         interception = InterceptionConfig.from_agent_dir(agent.path)
         from agentbench.runtime.interception.native_model import bind_model_routes
         interception = bind_model_routes(interception, config.model_target, config.model_metadata_paths)
@@ -358,6 +359,8 @@ class DockerRuntime:
                 # An Agent's declared CPU, memory and process limits replace the policy's.
                 *with_resource_limits(self._policy.run_arguments(), config.resources),
             ]
+            if weights is not None:
+                command.extend(("--mount", weights))
             if interceptor is not None:
                 # Mount the interceptor certificate into the Agent container.
                 command.extend(
@@ -888,6 +891,19 @@ class DockerRuntime:
             if isinstance(exc, DockerCleanupError):
                 raise
             raise DockerCleanupError(f"Could not confirm removal of {kind} {name}: {exc}") from exc
+
+
+def _model_cache_mount(agent_id: str) -> str:
+    """Expose only the selected unit's pre-provisioned, read-only weights."""
+    import re
+    from agentbench.project import project_root
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", agent_id):
+        raise DockerRuntimeError("Invalid Agent ID for model cache")
+    root = project_root() / "cache" / "model-weights"
+    path = root / agent_id
+    if not path.is_dir() or path.resolve().parent != root.resolve() or path.is_symlink() or "," in str(path):
+        raise DockerRuntimeError(f"Prepare cache/model-weights/{agent_id} as a local directory before starting")
+    return _bind_mount(path, "/model-weights")
 
 
 def _bind_mount(source: Path, target: str) -> str:

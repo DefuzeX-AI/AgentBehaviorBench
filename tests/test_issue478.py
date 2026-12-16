@@ -26,7 +26,7 @@ def test_selected_model_endpoint_and_key_reach_native_server():
     assert env['WHALE_MODEL'] == 'deepseek-v4-pro'
     assert env['DEEPSEEK_BASE_URL'] == 'https://api.example.test/v1'
     assert env['DEEPSEEK_API_KEY'] == 'test-key'
-    assert env['WHALE_API'] == 'auto'
+    assert env['WHALE_API'] == 'chat_completions'
 
 
 @pytest.mark.parametrize('changes', [
@@ -43,7 +43,8 @@ def test_incompatible_or_incomplete_selection_fails(changes):
 
 def test_shared_selection_has_no_static_routes_or_secrets():
     data = tomllib.loads((UNIT / 'agent.toml').read_text())
-    assert data['model']['provider'] == 'deepseek'
+    assert 'provider' not in data['model']
+    assert data['model']['client'] == {'provider': 'deepseek', 'model': 'deepseek-v4-pro'}
     assert 'source' not in data['model']
     assert 'runtime_configurable' not in data['model']
     assert not data['llm_interception'].get('routes')

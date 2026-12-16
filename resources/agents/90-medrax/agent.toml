@@ -19,6 +19,12 @@ execution = "oneshot"
 timeout_sec = 3000
 env_keys = ["OPENAI_BASE_URL"]
 
+[runtime.resources]
+gpus = 1
+memory = "16g"
+cpus = 4
+model_cache = true
+
 [build]
 context = "."
 dockerfile = "Dockerfile"
@@ -67,4 +73,4 @@ credential = "openai"
 
 [otel]
 profile = "unsupported"
-reason = "The pinned Agent runs Python 3.10; Langfuse 5 requires Python 3.11 or later."
+reason = "No validated automatic tracing profile for the MedRAX worker."

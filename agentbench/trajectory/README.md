@@ -49,6 +49,21 @@ the Python modules under `trajectory/`, including the shared readers and decoder
 See [Automatic derivation](../../docs/ATIF-Experiment.md#automatic-derivation)
 and [Stored form](../../docs/ATIF-Experiment.md#stored-form).
 
+## Evidence rules in builder v27
+
+For MedRAX LangGraph runs, the native execute node invokes each tool with
+its arguments and wraps the result in a ToolMessage carrying the model call
+ID. The tool callback itself can lack that ID. The medrax_execute adapter
+requires the original model message on the execute node, a unique direct
+child with matching name and arguments, and a returned ToolMessage matching
+the ID, name, arguments and full recorded output. The process and execute
+nodes must share a graph, input and invocation. Incomplete or ambiguous
+matches stay unlinked. The observation points to both the child and the
+enclosing execute callbacks. Original callback records remain unchanged.
+
+Rebuild historical runs into a separate export directory. Replaying with
+builder v26 or earlier preserves the previous association behavior.
+
 ## Evidence rules in builder v26
 
 Kilo's `LLM.run` and Aster's `model_request` spans contain request metadata.

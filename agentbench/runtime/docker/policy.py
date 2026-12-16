@@ -94,7 +94,7 @@ class DockerPolicy:
 
 
 def with_resource_limits(arguments, limits) -> tuple[str, ...]:
-    """Replace a policy's CPU, memory and process limits with an Agent's declared ones.
+    """Apply per-Agent limits and optional GPU allocation.
 
     ``limits`` is the Agent's validated ``[runtime.resources]``; a limit it leaves
     unset keeps the policy's argument. Every other argument passes through.
@@ -106,4 +106,6 @@ def with_resource_limits(arguments, limits) -> tuple[str, ...]:
             if value is not None and argument.startswith(prefix):
                 argument = f"{prefix}{value}"
         replaced.append(argument)
+    if limits.gpus:
+        replaced.append(f"--gpus={limits.gpus}")
     return tuple(replaced)

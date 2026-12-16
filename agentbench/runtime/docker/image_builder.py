@@ -11,6 +11,7 @@ from pathlib import Path
 
 from agentbench.runtime.contracts.execution import Deadline, RunCancelled, RunControl, RuntimeInfrastructureError
 from .build_coordinator import BuildCoordinator
+from .build_paths import build_path
 from .command import DockerCommandRunner, DockerCommandTimeout
 from .image_retention import DEFAULT_KEEP, prune_repository
 from . import ownership
@@ -116,11 +117,11 @@ def _content_digest(
     root: Path, *, fingerprint_paths: Sequence[Path] | None = None,
     control: RunControl | None = None, deadline: Deadline | None = None,
 ) -> str:
-    root = root.resolve()
+    root = build_path(root).resolve()
     digest = hashlib.sha256()
     candidates: set[Path] = set()
     for selected in fingerprint_paths or (root,):
-        selected = selected.resolve()
+        selected = build_path(selected).resolve()
         if not selected.is_relative_to(root.resolve()):
             raise DockerBuildError(f"Fingerprint path escapes build context: {selected}")
         if selected.is_file():
