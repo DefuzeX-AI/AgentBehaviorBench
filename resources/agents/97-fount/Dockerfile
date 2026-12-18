@@ -10,7 +10,7 @@ WORKDIR /opt/agent/agent
 COPY agent/ ./
 RUN mkdir -p data node_modules debug_logs /home/agent/deno-cache \
     && touch .noupdate \
-    && chown agent:agent data node_modules debug_logs /home/agent /home/agent/deno-cache
+    && chown agent:agent data node_modules debug_logs src/public/pages /home/agent /home/agent/deno-cache
 USER agent
 RUN deno cache src/server/index.mjs \
     src/public/parts/shells/ideIntegration/public/fount_ide_agent.mjs \

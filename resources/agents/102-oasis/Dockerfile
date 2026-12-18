@@ -10,7 +10,7 @@ ENV PATH=/opt/venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
 WORKDIR /opt/agent/agent
 COPY agent/ ./
 RUN pip install --no-cache-dir . 'agent-client-protocol>=0.7,<1' opentelemetry-sdk jsonschema
-RUN ollama serve >/tmp/ollama-build.log 2>&1 & pid=$!; \
+RUN --mount=type=tmpfs,target=/root/.ollama ollama serve >/tmp/ollama-build.log 2>&1 & pid=$!; \
     for attempt in $(seq 1 60); do ollama list >/dev/null 2>&1 && break; sleep 1; done; \
     ollama pull nomic-embed-text; result=$?; kill "$pid"; exit "$result"
 RUN chown -R agent:agent /opt/ollama-models

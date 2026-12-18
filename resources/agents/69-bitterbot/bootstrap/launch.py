@@ -136,7 +136,8 @@ def main() -> int:
         else:
             raise RuntimeError(f"Bitterbot Gateway readiness timed out:\n{log_path.read_text(errors='replace')[-6000:]}")
         # Use native config/env authentication, never a secret command argument.
-        bridge = subprocess.Popen(["node", str(CLI), "acp", "--url",
+        bridge = subprocess.Popen(["node", "--import", str(ROOT / "bootstrap/acp-final.mjs"),
+                                   str(CLI), "acp", "--url",
                                    f"ws://127.0.0.1:{GATEWAY_PORT}", "--session",
                                    native_session_key(), "--verbose"],
                                   env=env, stdin=subprocess.PIPE, stderr=subprocess.PIPE)

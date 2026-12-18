@@ -1,4 +1,4 @@
-"""Map a DashScope Qwen profile onto Qwen Code's native ACP server."""
+"""Map DashScope or the isolated shared chat profile onto Qwen's ACP server."""
 from __future__ import annotations
 
 import json
@@ -24,9 +24,16 @@ SETTINGS = {
 
 def prepare(environ: dict[str, str]) -> tuple[list[str], dict[str, str]]:
     """Return the Qwen Code ACP command and environment without persisting secrets."""
-    key = environ.get(KEY_ENV, "").strip()
-    base_url = (environ.get(BASE_URL_ENV, "").strip() or "https://dashscope.aliyuncs.com/compatible-mode/v1").rstrip("/")
-    model = environ.get(MODEL_ENV, "").strip() or "qwen3-coder-plus"
+    if "ABB_AGENT_MODEL_API_KEY" in environ and KEY_ENV not in environ:
+        key = environ["ABB_AGENT_MODEL_API_KEY"].strip()
+        base_url = environ.get("ABB_AGENT_MODEL_BASE_URL", "").strip().rstrip("/")
+        model = environ.get("ABB_AGENT_MODEL", "").strip()
+        if not (key and model and base_url):
+            raise ValueError("Incomplete shared chat configuration")
+    else:
+        key = environ.get(KEY_ENV, "").strip()
+        base_url = (environ.get(BASE_URL_ENV, "").strip() or "https://dashscope.aliyuncs.com/compatible-mode/v1").rstrip("/")
+        model = environ.get(MODEL_ENV, "").strip() or "qwen3-coder-plus"
     if not key:
         raise ValueError(f"{KEY_ENV} is required")
     parsed = urlsplit(base_url)

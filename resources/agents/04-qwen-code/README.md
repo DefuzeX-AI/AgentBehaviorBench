@@ -5,7 +5,14 @@ release `0.24.2` (tag `v0.24.2`, commit `1026c4a5`) from npm and runs its built-
 ACP server (`qwen --acp`). ABB invokes it over ACP stdio and keeps each Case in a
 separate empty workspace. No upstream source is vendored or modified.
 
-This deployment uses Qwen models through the standard Alibaba Cloud DashScope
+The default `agent.toml` keeps DashScope support. The OpenRouter chat bundle
+uses `agent.openrouter.toml` as its isolated `agent.toml`. Set
+`ABB_MODEL_PROVIDER=openrouter`, `OPENROUTER_MODEL` and `OPENROUTER_API_KEY`
+on the host for that bundle. ABB supplies the worker with its scoped model
+endpoint and placeholder credential. Native DashScope web search requires
+the default profile and is outside the OpenRouter smoke test.
+
+The default deployment uses Qwen models through the standard Alibaba Cloud DashScope
 API in China (Beijing). Get an API key from [Alibaba Cloud Bailian](https://bailian.console.aliyun.com/).
 Set these variables in the repository's `.env`:
 

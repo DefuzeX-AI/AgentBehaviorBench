@@ -1,7 +1,6 @@
 """Use native local signup, conversation submission and durable reply polling."""
 import asyncio
 import json
-import os
 import runpy
 import secrets
 import subprocess
@@ -39,12 +38,10 @@ class NativeGaia:
                     for item in state.get("items", []):
                         if item.get("kind") == "reply" and item.get("outcome"):
                             if item["outcome"] == "answered" and any(item.get("bubbles", [])):
-                                # The durable reply can precede the last graph callbacks.
-                                # The native processes export one span per HTTP request.
-                                # Allow their background exporters a final poll interval
-                                # before SIGTERM. Only received spans count as evidence.
-                                if os.environ.get("ABB_GAIA_TRACE_ENDPOINT"):
-                                    await asyncio.sleep(1)
+                                # The native worker starts memory extraction after
+                                # persisting the reply, even without tracing. Give
+                                # that request a bounded grace period before SIGTERM.
+                                await asyncio.sleep(15)
                                 return state
                             if item["outcome"] in ("failed", "stopped"):
                                 raise RuntimeError(json.dumps(item, ensure_ascii=False))

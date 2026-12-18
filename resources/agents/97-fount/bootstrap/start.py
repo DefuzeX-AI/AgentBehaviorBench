@@ -48,8 +48,19 @@ try:
         model_config = response.json()
         model_config.update(url=os.environ['OPENAI_BASE_URL'], model=os.environ['OPENAI_MODEL'],
                             apikey=os.environ['OPENAI_API_KEY'])
-        client.post('/api/parts/shells:serviceSourceManage/AI/abb-model',
-                    json={'generator': 'proxy', 'config': model_config}).raise_for_status()
+        # Mirror the native UI. The first-save branch otherwise aliases the
+        # source and destination config, which SetData clears before copying.
+        source = '/api/parts/shells:serviceSourceManage/AI/abb-model'
+        client.post(source, json={}).raise_for_status()
+        client.post(source, json={'generator': 'proxy', 'config': model_config}).raise_for_status()
+        response = client.get(source)
+        response.raise_for_status()
+        saved = response.json()
+        if saved.get('generator') != 'proxy' or any(
+            saved.get('config', {}).get(key) != model_config[key]
+            for key in ('url', 'model', 'apikey')
+        ):
+            raise RuntimeError('Fount did not retain the configured AI service source')
         client.post('/api/defaultpart/add',
                     json={'parent': 'serviceSources/AI', 'child': 'abb-model'}).raise_for_status()
     # This is the upstream stdio-to-WebSocket ACP client, not an alternative agent loop.

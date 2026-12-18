@@ -5,7 +5,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends cmake lld libclang-dev libasound2-dev libxkbcommon-dev \
     && rm -rf /var/lib/apt/lists/*
 # Use the pinned compiler without installing unrelated editor and cross-platform targets.
-ENV RUSTUP_TOOLCHAIN=1.98.1 CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_BUILD_JOBS=4 \
+ENV RUSTUP_TOOLCHAIN=1.98.1 CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_BUILD_JOBS=2 \
     CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
     CARGO_PROFILE_RELEASE_OPT_LEVEL=0
 COPY agent/ ./

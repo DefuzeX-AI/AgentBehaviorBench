@@ -9,7 +9,9 @@ state.mkdir(parents=True, exist_ok=True)
 os.environ.update(AGENT_DATABASE_URL="postgresql+asyncpg://agent@127.0.0.1:5432/nexusdesk",
     AGENT_API_TOKEN=secrets.token_urlsafe(48), AGENT_MODEL_BACKEND="openai",
     AGENT_MODEL_NAME="gpt-4o-mini", AGENT_MODEL_API_KEY=os.environ["OPENAI_API_KEY"],
-    AGENT_MODEL_USE_RESPONSES_API="false")
+    AGENT_MODEL_USE_RESPONSES_API="false",
+    # The native default (1024) also counts reasoning tokens, which can use it up.
+    AGENT_MODEL_MAX_OUTPUT_TOKENS="8192")
 pgbin = next(Path("/usr/lib/postgresql").glob("*/bin"))
 data=state/"pgdata"
 subprocess.run([str(pgbin/"initdb"), "-D", str(data), "-A", "trust", "-U", "agent"], check=True, stdout=sys.stderr)

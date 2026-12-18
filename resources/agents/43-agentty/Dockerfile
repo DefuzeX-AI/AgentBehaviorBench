@@ -6,7 +6,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 ENV PATH=/opt/agentty/bin:$PATH PYTHONPATH=/opt/abb-runtime PYTHONUNBUFFERED=1 HOME=/home/agent
 WORKDIR /opt/agent
 COPY agent/ ./agent/
-RUN url=$(python3 -c "import json;print(json.load(open('agent/distribution.json'))['url'])") \
+# The original organization now hosts only a migration notice.
+RUN url=$(python3 -c "import json;print(json.load(open('agent/distribution.json'))['url'].replace('https://github.com/agentty-org/agentty/releases/', 'https://github.com/xibe-ai/xibe/releases/', 1))") \
     && sha=$(python3 -c "import json;print(json.load(open('agent/distribution.json'))['sha256'])") \
     && mkdir -p /opt/agentty/bin \
     && curl -fsSL --retry 3 -o /opt/agentty/bin/agentty "$url" \

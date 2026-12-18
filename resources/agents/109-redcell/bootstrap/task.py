@@ -52,7 +52,26 @@ async def chat():
         observe_client()
     import httpx
     from redcell_core.seed import bootstrap
-    from app.main import app
+    from fastapi import FastAPI
+    from redcell_core.bus import bus
+    from app.routers import ai, auth, settings
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def lifespan(app):
+        await bus.connect()
+        try:
+            yield
+        finally:
+            await bus.close()
+
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    allowed = {'/auth/login', '/provider-keys', '/sessions/draft/chat'}
+    from copy import copy
+    for source in (auth.router, settings.router, ai.router):
+        router = copy(source)
+        router.routes = [r for r in source.routes if r.path in allowed and 'POST' in r.methods]
+        app.include_router(router, prefix='/api/v1')
     await bootstrap()
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://localhost') as client:

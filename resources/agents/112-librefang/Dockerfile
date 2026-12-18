@@ -66,7 +66,8 @@ COPY agent/sdk/python/pyproject.toml ./sdk/python/pyproject.toml
 COPY agent/deploy ./deploy
 COPY --from=dashboard-builder /build/static/react ./crates/librefang-api/static/react
 COPY acp-otel.patch /tmp/acp-otel.patch
-RUN patch --batch --fuzz=0 -p1 < /tmp/acp-otel.patch
+RUN sed -i 's/\r$//' crates/librefang-cli/src/acp.rs /tmp/acp-otel.patch \
+    && patch --batch --fuzz=0 -p1 < /tmp/acp-otel.patch
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
@@ -96,7 +97,9 @@ COPY --from=builder /build/packages /opt/librefang/packages
 ENV HOME=/home/agent LIBREFANG_HOME=/home/agent/.librefang PYTHONPATH=/opt/abb-runtime
 RUN mkdir -p /workspace && chown agent:agent /workspace
 USER agent
-RUN librefang init --quick
+# Keep the initialized files, excluding Git history from the exported layer.
+RUN librefang init --quick \
+    && rm -rf /home/agent/.librefang/.git /home/agent/.librefang/registry/.git
 FROM dependencies
 WORKDIR /opt/agent
 COPY .abb-runtime/ /opt/abb-runtime/
