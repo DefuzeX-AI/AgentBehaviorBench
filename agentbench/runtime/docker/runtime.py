@@ -187,7 +187,11 @@ class DockerRuntime:
             plan = resolve_target_routing(self._environ, config.replacement_model_provider)
             for target in plan.targets.values():
                 self._secret_resolver.require(target.credential_env)
-        if invocation is not None:
+        frozen = getattr(agent, "worker_image", None)
+        if frozen and invocation is not None:
+            image = frozen
+            self._require_non_root_image(image, deadline=preparation)
+        elif invocation is not None:
             # Jobs with input/output directories use the staged worker build context.
             with worker_build_context(config, control=self.control, deadline=preparation) as (context, dockerfile):
                 image = self._images.build(context=context, dockerfile=dockerfile, repository=config.agent_id,
@@ -456,6 +460,7 @@ class DockerRuntime:
                     else None
                 ),
             )
+            session.worker_container = agent_name
             self.control.check()
             return session
         except BaseException as original:

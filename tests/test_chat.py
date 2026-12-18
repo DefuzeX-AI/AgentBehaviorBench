@@ -1,6 +1,7 @@
 """agentbench chat: one Agent session across turns, exchanged through the file mailbox."""
 import asyncio
 import json
+import os
 import subprocess
 import threading
 from pathlib import Path
@@ -159,6 +160,18 @@ def chat(tmp_path, lines, started, fail_on=None):
     run = host.run_chat(agent, output=tmp_path / "results", environ={}, read=read,
                         write=written.append, session_factory=factory)
     return run, "\n".join(written)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows ACL inheritance")
+def test_chat_grants_current_user_read_access_only_on_new_run(tmp_path, patched):
+    output = tmp_path / "results"
+    output.mkdir(mode=0o700)
+    before = subprocess.check_output(["icacls.exe", output])
+    run, _ = chat(tmp_path, ["hi", "/exit"], [])
+    assert run["status"] == "succeeded"
+    assert subprocess.check_output(["icacls.exe", output]) == before
+    acl = subprocess.check_output(["icacls.exe", output / run["run_id"]])
+    assert b"(OI)(CI)(RX)" in acl
 
 
 def test_chat_replies_then_prints_the_saved_record_paths(tmp_path, patched):

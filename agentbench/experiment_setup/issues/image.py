@@ -32,15 +32,19 @@ def image_spec(bundle):
     return tag, archive, digest
 
 
-def ensure_image(bundle, package_url, images_dir, *, run=subprocess.run, fetch=cached_file, write=print):
+def ensure_image(bundle, package_url, images_dir, *, run=subprocess.run, fetch=cached_file, write=print,
+                 receipt=None):
     """Load the bundle's image unless its tag is already present; return how it was obtained."""
     tag, archive, digest = image_spec(bundle)
 
-    def present():
-        return run(["docker", "image", "inspect", "--format", "{{.Id}}", tag],
-                   capture_output=True, text=True).returncode == 0
+    def local_id():
+        result = run(["docker", "image", "inspect", "--format", "{{.Id}}", tag],
+                     capture_output=True, text=True)
+        return result.stdout.strip() if result.returncode == 0 else None
 
-    if present():
+    current = local_id()
+    # A receipt is local to this image store and archive digest, never shipped.
+    if current and (receipt is None or (receipt.is_file() and receipt.read_text() == current)):
         write(f"Image {tag}: already present.")
         return "present"
     path = Path(images_dir) / Path(archive).name
@@ -60,6 +64,10 @@ def ensure_image(bundle, package_url, images_dir, *, run=subprocess.run, fetch=c
     loaded = run(["docker", "load", "--input", str(path)], capture_output=True, text=True)
     if loaded.returncode != 0:
         raise RuntimeError(f"docker load failed: {(loaded.stderr or loaded.stdout or '').strip()[:500]}")
-    if not present():
+    loaded_id = local_id()
+    if not loaded_id or (receipt is not None and current and
+                         f"Loaded image: {tag}" not in loaded.stdout.splitlines()):
         raise RuntimeError(f"The archive {path.name} was loaded but does not provide the tag {tag}")
+    if receipt is not None:
+        receipt.write_text(loaded_id)
     return source

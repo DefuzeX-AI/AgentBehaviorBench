@@ -53,7 +53,14 @@ def use_utf8_for_redirected_io(streams=None):
 
 
 def execute(args):
-    from agentbench.observe.catalog import enabled_agents, resolve_agent, select_agent
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        return _execute(args, stack)
+
+
+def _execute(args, stack):
+    from agentbench.observe.catalog import enabled_agents, select_agent
+    from agentbench.experiment_setup.chat import chat_agent
     use_utf8_for_redirected_io()
     try:
         if args.list:
@@ -67,8 +74,9 @@ def execute(args):
         if args.view:
             from agentbench.cli.viewer.server import require_viewer_assets
             require_viewer_assets()
-        agent = resolve_agent(select_agent(enabled_agents(args.registry), args.agent), args.registry)
+        record = select_agent(enabled_agents(args.registry), args.agent)
         load_project_environment(args.env_file)
+        agent = stack.enter_context(chat_agent(record, args.registry))
         environ = dict(os.environ)
         if args.model:
             environ["ABB_MODEL"] = args.model

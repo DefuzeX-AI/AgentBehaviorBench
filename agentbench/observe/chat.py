@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import subprocess
 import threading
 import time
@@ -34,6 +35,17 @@ SHUTDOWN_SECONDS = 120
 # the host after its result. Wait this long for them before reading options.
 TRACE_SETTLE_SECONDS = 20.0
 PREVIEW_RETRY_SECONDS = 2.0
+
+
+def _grant_windows_run_access(directory):
+    """Keep Docker-owned descendants readable even under a private output ACL."""
+    # Python's Windows 0o700 ACL grants OWNER RIGHTS, but the owner changes
+    # when Docker creates a file. Grant only the chat user access by SID.
+    system = Path(os.environ["SystemRoot"]) / "System32"
+    identity = subprocess.check_output([system / "whoami.exe", "/user", "/fo", "csv", "/nh"])
+    sid = identity.strip().rsplit(b",", 1)[-1].strip(b'"').decode("ascii")
+    subprocess.run([system / "icacls.exe", directory, "/grant", f"*{sid}:(OI)(CI)RX"],
+                   check=True, stdout=subprocess.DEVNULL)
 
 
 class ChatError(RuntimeError):
@@ -162,7 +174,8 @@ class ChatSession:
         if runtime_type(agent.path) != "docker" or execution_strategy(agent.path) != "oneshot":
             raise ValueError("Chat requires runtime.type=docker and execution=oneshot")
         argv = chat_argv(agent.path)
-        prepare_agent_source(agent.path, output_fn=lambda message: print(message, flush=True))
+        if not getattr(agent, "worker_image", None):
+            prepare_agent_source(agent.path, output_fn=lambda message: print(message, flush=True))
         self.output.mkdir(parents=True, exist_ok=True, mode=0o700)
         # Short run IDs, like Suite and attempt IDs; creating the directory claims one.
         for _ in range(100):
@@ -176,7 +189,10 @@ class ChatSession:
                 continue
         else:
             raise RuntimeError("No unused chat run ID after 100 attempts")
-        directory.chmod(0o777)
+        if os.name == "nt":
+            _grant_windows_run_access(directory)
+        else:
+            directory.chmod(0o777)
         self.directory = directory
         self.inputs = directory / "request"
         (self.inputs / "turns").mkdir(parents=True)
