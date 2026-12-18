@@ -37,6 +37,17 @@ def test_default_does_not_fall_back_to_available_openrouter_key():
     assert resolve_model_provider('openrouter', environ=env).resolve(env).provider_id == 'openrouter'
 
 
+def test_gateway_skips_optional_native_models_route(tmp_path):
+    (tmp_path/'agent.toml').write_text(MANIFEST + '\n[model]\nmetadata_paths=["/models"]\n')
+    (tmp_path/'Dockerfile').write_text('FROM scratch')
+    env = {'KUMA_API_KEY': 'fixture-private-key'}
+    runtime = AgentContainerConfig.from_agent_dir(tmp_path, environ=env, secret_resolver=EnvironmentSecretResolver(env))
+    assert runtime.model_metadata_paths
+    config = bind_model_routes(InterceptionConfig.from_agent_dir(tmp_path), runtime.model_target, runtime.model_metadata_paths)
+    assert config.routes and all(r.methods == ('POST',) for r in config.routes)
+    assert not any(r.purpose == 'metadata' for r in config.tool_routes)
+
+
 def test_acp_keeps_client_and_upstream_separate(tmp_path):
     (tmp_path/'agent.toml').write_text(MANIFEST)
     (tmp_path/'Dockerfile').write_text('FROM scratch')

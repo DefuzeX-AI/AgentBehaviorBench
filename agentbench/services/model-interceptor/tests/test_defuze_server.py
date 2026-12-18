@@ -32,6 +32,32 @@ class Reply(io.BytesIO):
 
 
 class DefuzeTest(unittest.TestCase):
+    def test_deepseek_chat_fields(self):
+        from defuzex_model_interceptor.defuze_server.target import DefuzeServerTarget
+        adapter = DefuzeServerTarget({})
+        route = SimpleNamespace(protocol_plugin='openai-chat')
+        original = dict(messages=[], tools=[], session_id='a', prompt_cache_key='b',
+                        store=False, reasoning_split=True, enable_thinking=True,
+                        reasoning={'effort': 'high'}, max_completion_tokens=512)
+        payload = original.copy()
+        adapter._prepare_payload(payload, route=route, target=target())
+        self.assertEqual(payload, dict(messages=[], tools=[], model='deepseek-flash',
+                         thinking={'type': 'enabled'}, reasoning_effort='high', max_tokens=512))
+        other = SimpleNamespace(base_url='https://gateway.test/other', model='other')
+        payload = original.copy()
+        adapter._prepare_payload(payload, route=route, target=other)
+        self.assertEqual(payload, dict(original, model='other'))
+        payload = dict(metadata={'session_id': 'a'}, chat_template_kwargs={'enable_thinking': False})
+        adapter._prepare_payload(payload, route=route, target=target())
+        self.assertEqual(payload, dict(model='deepseek-flash', thinking={'type': 'disabled'}))
+        payload.update(max_completion_tokens=1024, max_tokens=1024, reasoning={'enabled': False})
+        adapter._prepare_payload(payload, route=route, target=target())
+        self.assertEqual(payload, dict(model='deepseek-flash', thinking={'type': 'disabled'}, max_tokens=1024))
+        route.protocol_plugin = 'openai-responses'
+        payload = dict(input=[], text={}, store=False, client_metadata={'id': 'a'}, prompt_cache_key='b')
+        adapter._prepare_payload(payload, route=route, target=target())
+        self.assertEqual(payload, dict(input=[], model='deepseek-flash', store=False))
+
     def test_permission_is_options_and_bounded(self):
         reply = Reply(json.dumps({'name': 'Sdk Agent Model', 'parses': ['application/json']}).encode())
         opener = Mock(); opener.open.return_value = reply

@@ -152,5 +152,9 @@ def bind_model_routes(interception, target, metadata_paths=()):
                            path_patterns=(parsed.path.rstrip('/') + '/responses',),
                            protocol_plugin='openai-responses'),)
     if target.client is not None and metadata_paths:
-        raise InterceptionConfigurationError('Separate model targets do not support native metadata forwarding')
+        if target.provider_id != 'defuze_server' or interception.mode != 'replace':
+            raise InterceptionConfigurationError('Separate model targets do not support native metadata forwarding')
+        # The optional picker targets the client URL. Never forward requests or
+        # credentials there when the actual model lives behind the gateway.
+        metadata = ()
     return replace(interception, routes=routes, tool_routes=interception.tool_routes + metadata)
