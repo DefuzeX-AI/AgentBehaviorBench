@@ -75,6 +75,13 @@ Shared ACP interception is controlled by one host-side constant:
 native forwarding. This is not an Agent manifest field or a per-Agent option.
 Explicit `model.source="native"` integrations retain observe mode in either case.
 
+Whale uses `[model] client = { provider = "deepseek", model = "deepseek-v4-pro" }`
+for its restricted native ACP client. In replacement mode, the catalog resolves
+the client endpoint separately. Only the selected target needs a real key.
+The recorded target contains both the client and the actual inference model.
+Observe mode requires the exact client provider and model with their own key.
+The client profile is limited to shared ACP without a provider pin or metadata paths.
+
 Gemini CLI uses `[model] source = "replace"` without a provider pin. This explicit
 wire-protocol integration retains Gemini requests and tool declarations, while
 the interceptor translates them to the selected ABB target's Chat Completions API.

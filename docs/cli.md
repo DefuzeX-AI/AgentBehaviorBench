@@ -236,6 +236,10 @@ agentbench observe --show results/observe/RUN_ID
 
 ## `chat`
 
+For Agents with a [frozen chat environment](Chat-Environments.md), both terminal and web chat
+check the local cache and restore missing files from Hugging Face before workspace preparation.
+Other Agents use the registered local unit as before. `chat --list` never downloads anything.
+
 Converse with one enabled Agent in a single Agent session, without SDK Case generation or Judge. The Agent's worker image starts once and keeps one Agent session open, so the Agent owns its conversation history. The Agent is not started at once: the chat first prints `AGENT is ready`, takes the preparation commands described below and starts the Agent on `/start`. After that each line you type is delivered unchanged as one turn; while the Agent answers, an animated `Waiting for AGENT...` line is shown. /exit, /quit, end of input or Ctrl+C at the prompt ends the chat; Ctrl+C while the Agent answers stops the container and records the run as interrupted. Requires Docker with oneshot execution.
 
 ```text
