@@ -5,7 +5,6 @@ from pathlib import Path
 import secrets
 import socket
 import subprocess
-import sys
 import time
 
 
@@ -56,8 +55,12 @@ def start_deployment():
         RABBITMQ_NODENAME="rabbit@localhost", RABBITMQ_LOGS="-",
         RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS="+S 2:2 +SDcpu 1 +SDio 1 +A 2",
         GLIBC_TUNABLES="glibc.pthread.rseq=0",
+        # The API and worker share the container's memory during local embedding and delegation.
+        MEMORY_ONNX_THREADS="1", MEMORY_SIDECAR_MAX_BATCH_TEXTS="2", ARQ_MAX_JOBS="2",
         OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1",
         NUMEXPR_NUM_THREADS="1", RAYON_NUM_THREADS="1", TOKIO_WORKER_THREADS="2")
+    # Resolve python and all native subprocesses outside the ABB worker venv.
+    env["PATH"] = env.pop("GAIA_NATIVE_PATH", env["PATH"])
     if env.get("ABB_GAIA_TRACE_ENDPOINT") and env.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") == "true":
         endpoint = env["ABB_GAIA_TRACE_ENDPOINT"]
         env.update(LANGFUSE_PUBLIC_KEY="pk-lf-abb-" + secrets.token_hex(16),
@@ -100,15 +103,15 @@ def start_deployment():
     launch("chroma", ["/opt/chroma/bin/chroma", "run", "--host", "127.0.0.1", "--port", "8001", "--path", str(home/"chroma")])
     for port in (6379, 27017, 5672, 8001):
         wait_port(port)
-    subprocess.run([sys.executable, "-m", "scripts.migrate_conversations"], cwd="/app/apps/api", env=env,
+    subprocess.run(["python", "-m", "scripts.migrate_conversations"], cwd="/app/apps/api", env=env,
         check=True, stdout=(home/"migration.log").open("w"), stderr=subprocess.STDOUT)
     infrastructure = processes.copy()
-    api = launch("api", [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000"],
+    api = launch("api", ["python", "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000"],
         {"WORKER_TYPE": "main_app"})
     # Both processes seed the same local embedding index on startup. Let the API
     # finish first so the worker can reuse its writes after the port is ready.
     wait_port(8000, 600)
-    worker = launch("worker", [sys.executable, "-m", "arq", "app.worker.WorkerSettings",
+    worker = launch("worker", ["python", "-m", "arq", "app.worker.WorkerSettings",
         "--custom-log-dict", "app.workers.config.log_config.ARQ_LOG_CONFIG"],
         {"WORKER_TYPE": "arq_worker", "GAIA_SERVICE_NAME": "arq_worker"})
     return infrastructure, (api, worker)

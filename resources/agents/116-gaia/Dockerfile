@@ -329,19 +329,29 @@ EXPOSE 8000
 # network; its port is never published. Natively the host binds loopback.
 ENV BROWSER_HOST_BIND_ADDRESS=0.0.0.0
 
-ENTRYPOINT ["/entrypoint.sh"]
-CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--proxy-headers", "--forwarded-allow-ips", "*"]
-
+# The binding initializes its own databases and starts the API under appuser.
+# Keep package installation identities out of the exported filesystem layers.
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends postgresql redis-server rabbitmq-server libcurl4 libsasl2-2 libsnappy1v5 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-common \
+    && echo 'create_main_cluster = false' >> /etc/postgresql-common/createcluster.conf \
+    && apt-get install -y --no-install-recommends postgresql redis-server rabbitmq-server libcurl4 libsasl2-2 libsnappy1v5 \
+    && rm -f /etc/ssl/private/ssl-cert-snakeoil.key /etc/ssl/certs/ssl-cert-snakeoil.pem /var/lib/rabbitmq/.erlang.cookie \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=mongo:8.3.13 /usr/bin/mongod /usr/local/bin/mongod
-RUN python -m venv /opt/chroma && /opt/chroma/bin/pip install --no-cache-dir chromadb==1.5.1 && pip install --no-cache-dir opentelemetry-sdk jsonschema
+RUN python -m venv /opt/chroma && /opt/chroma/bin/pip install --no-cache-dir chromadb==1.5.1
+
+# Reuse GAIA's locked packages while keeping ABB's filelock 3.x out of GAIA's Python.
+RUN python -m venv --system-site-packages /opt/abb-worker
+ENV GAIA_NATIVE_PATH="${PATH}" \
+    PATH="/opt/abb-worker/bin:${PATH}" \
+    PYTHONPATH=/opt/abb-runtime:/app/apps/api \
+    HOME=/home/appuser
 WORKDIR /opt/agent
 COPY .abb-runtime/ /opt/abb-runtime/
 COPY bindings/ ./bindings/
 COPY bootstrap/ ./bootstrap/
 COPY agent.toml ./agent.toml
-ENV PYTHONPATH=/opt/abb-runtime:/app/apps/api HOME=/home/appuser
 USER appuser
 ENTRYPOINT []
 CMD []

@@ -8,6 +8,11 @@ import time
 import uuid
 
 
+# The communication agent can delegate to a background executor. Allow several
+# native 300-second calls and leave time for shutdown within the 3000-second turn.
+REPLY_TIMEOUT_SECONDS = 1800
+
+
 class NativeGaia:
     def __init__(self, infrastructure, services):
         self.infrastructure = infrastructure
@@ -30,7 +35,7 @@ class NativeGaia:
                 response = await client.post(f"/conversations/{conversation}/messages",
                     json={"message_id": uuid.uuid4().hex, "text": text})
                 response.raise_for_status()
-                deadline = time.monotonic()+420
+                deadline = time.monotonic() + REPLY_TIMEOUT_SECONDS
                 while time.monotonic() < deadline:
                     response = await client.get(f"/conversations/{conversation}")
                     response.raise_for_status()
