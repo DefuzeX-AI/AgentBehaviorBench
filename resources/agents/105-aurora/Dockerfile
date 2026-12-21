@@ -214,8 +214,18 @@ RUN ARCH=$(uname -m) && \
 RUN curl -fsSL --proto '=https' --proto-redir '=https' https://tailscale.com/install.sh | sh
 
 # Install Fly.io CLI (flyctl) for Fly.io connector
-ARG FLYCTL_VERSION=0.4.57
-RUN set -o pipefail && curl -fsSL --proto '=https' --proto-redir '=https' "https://fly.io/install.sh" | FLYCTL_INSTALL="/usr/local" FLYCTL_VERSION=${FLYCTL_VERSION} sh
+ARG FLYCTL_VERSION=0.5.38
+RUN case "$(uname -m)" in \
+        aarch64) FLYCTL_ARCH=arm64; FLYCTL_SHA256=4cc1a32741acc4cb566857b9d7edb2c852040fd969a3d12119b67bdde9de74c4 ;; \
+        x86_64) FLYCTL_ARCH=x86_64; FLYCTL_SHA256=14803c114f6fa127b84040e674bb59c59a0b02a6c4b028de522a6a7530ed3940 ;; \
+        *) exit 1 ;; \
+    esac && \
+    curl -fsSL --proto '=https' --proto-redir '=https' \
+        "https://github.com/superfly/flyctl/releases/download/v${FLYCTL_VERSION}/flyctl_${FLYCTL_VERSION}_Linux_${FLYCTL_ARCH}.tar.gz" \
+        -o /tmp/flyctl.tar.gz && \
+    echo "${FLYCTL_SHA256}  /tmp/flyctl.tar.gz" | sha256sum -c - && \
+    tar -xzf /tmp/flyctl.tar.gz -C /usr/local/bin flyctl && \
+    rm /tmp/flyctl.tar.gz
 
 # Install Node.js for MCP servers
 RUN curl -fsSL --proto '=https' --proto-redir '=https' https://deb.nodesource.com/setup_20.x | bash - && \
@@ -331,9 +341,21 @@ RUN git init && git remote add origin https://github.com/searxng/searxng.git \
     && /opt/searxng-venv/bin/pip install --no-cache-dir setuptools wheel -r requirements.txt \
     && /opt/searxng-venv/bin/pybabel compile -d searx/translations \
     && /opt/searxng-venv/bin/pip install --no-cache-dir --no-build-isolation --no-deps .
-FROM prod AS abb
+FROM prod AS abb-dependencies
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends redis-server && rm -rf /var/lib/apt/lists/* && uv pip install --system opentelemetry-sdk jsonschema
+# Aurora initializes its own PostgreSQL cluster. Remove the installer identity,
+# bundled TLS test fixtures and both cached and installed copies of gevent tests.
+RUN rm -f /etc/ssl/private/ssl-cert-snakeoil.key /etc/ssl/certs/ssl-cert-snakeoil.pem \
+    && rm -rf "$UV_CACHE_DIR" && install -d -o app -g app "$UV_CACHE_DIR" \
+    && cd "$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
+    && rm -rf gevent/tests \
+    && cd /usr/lib/google-cloud-sdk/platform/gsutil/third_party \
+    && rm -rf google-auth-library-python/tests requests/tests/certs urllib3/dummyserver/certs
+
+# Copy the cleaned filesystem onto the same Python base without inheriting build layers.
+FROM python:3.12-slim AS abb
+COPY --from=abb-dependencies / /
 COPY --from=ui /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=ui --chown=app:app /opt/aurora-client /opt/aurora-client
 COPY --from=hashicorp/vault:1.15 /bin/vault /usr/local/bin/vault
@@ -344,6 +366,7 @@ COPY .abb-runtime/ /opt/abb-runtime/
 COPY bindings/ ./bindings/
 COPY bootstrap/ ./bootstrap/
 COPY agent.toml ./agent.toml
-ENV HOME=/home/app PYTHONPATH=/opt/abb-runtime:/app
+ENV HOME=/home/app PYTHONPATH=/opt/abb-runtime:/app UV_CACHE_DIR=/tmp/.cache/uv
 USER app
+EXPOSE 5006
 CMD []
