@@ -2,8 +2,9 @@
 
 A package's ``bundle.json`` names the image by tag and gives its archive: a
 path in the package's Hugging Face repository plus the archive's SHA-256.
-The archive is trusted by that digest. Image IDs are not compared, because the
-same image has different IDs under different Docker image stores.
+The archive is trusted by that digest. A published chat worker can also be
+identified by its full Docker ID. Other image stores can assign a different
+ID on import, so verified loads keep a receipt local to that store.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from agentbench.experiment_setup.hugingface.bundle import cached_file, file_sha2
 
 _TAG = re.compile(r"[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9_][A-Za-z0-9._-]*")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
+_IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def image_spec(bundle):
@@ -33,22 +35,48 @@ def image_spec(bundle):
 
 
 def ensure_image(bundle, package_url, images_dir, *, run=subprocess.run, fetch=cached_file, write=print,
-                 receipt=None):
+                 receipt=None, alternate_dir=None, reuse_local_worker=False):
     """Load the bundle's image unless its tag is already present; return how it was obtained."""
     tag, archive, digest = image_spec(bundle)
 
-    def local_id():
-        result = run(["docker", "image", "inspect", "--format", "{{.Id}}", tag],
+    def local_id(reference=tag):
+        result = run(["docker", "image", "inspect", "--format", "{{.Id}}", reference],
                      capture_output=True, text=True)
-        return result.stdout.strip() if result.returncode == 0 else None
+        if result.returncode == 0:
+            return result.stdout.strip()
+        # Only a confirmed miss should start a potentially large chat download.
+        if receipt is not None and not re.search(r"no such (image|object):", result.stderr, re.I):
+            raise RuntimeError(f"docker image inspect failed for {reference}: {result.stderr.strip()[:500]}")
+        return None
 
     current = local_id()
     # A receipt is local to this image store and archive digest, never shipped.
-    if current and (receipt is None or (receipt.is_file() and receipt.read_text() == current)):
+    recorded = receipt.read_text(encoding="ascii", errors="replace") if receipt and receipt.is_file() else ""
+    if current and (receipt is None or current == recorded):
         write(f"Image {tag}: already present.")
         return "present"
+    # A second checkout may share Docker but have no receipt or TAR of its own.
+    # Default chat also accepts a worker from a verified local ZIP. Explicit
+    # local release checks still have to import the exported archive.
+    if (package_url or reuse_local_worker) and receipt is not None and bundle.get("schema") == "abb.chat-worker.v1":
+        worker = bundle.get("worker")
+        if isinstance(worker, str) and _IMAGE_ID.fullmatch(worker):
+            if current == worker or local_id(worker) == worker:
+                # Only a verified archive import can leave a load receipt.
+                write(f"Image {worker}: already present.")
+                return "worker-id"
+        # Older packages may omit the worker ID and some stores assign a new
+        # one on import. The verified local ID still works if the tag moves.
+        if recorded != worker and _IMAGE_ID.fullmatch(recorded) and local_id(recorded) == recorded:
+            write(f"Image {recorded}: already present.")
+            return "present"
     path = Path(images_dir) / Path(archive).name
-    if path.is_file() and file_sha256(path) == digest:
+    candidates = [path]
+    if alternate_dir is not None:
+        candidates.append(Path(alternate_dir) / path.name)
+    verified = next((p for p in candidates if p.is_file() and file_sha256(p) == digest), None)
+    if verified is not None:
+        path = verified
         write(f"Image {tag}: using the verified archive {path}.")
         source = "archive"
     elif package_url:

@@ -90,10 +90,11 @@ test -f .env || cp .env.example .env
 
 目标 Agent 执行任务需要调用模型，请根据其接入方式填写 `.env`。
 
-**LangGraph Agent**：选择 OpenRouter、DeepSeek 或 GLM，填写所选服务的 API key 和模型名称。
-例如使用 OpenRouter：
+**LangGraph Agent** 默认使用 `ABB_MODEL_PROVIDER=defuze_server`，需要填写 `KUMA_API_KEY`。
+使用 OpenRouter 时，同时填写服务、API key 和模型名称。
 
 ```dotenv
+ABB_MODEL_PROVIDER=openrouter
 OPENROUTER_API_KEY=
 OPENROUTER_MODEL=openai/gpt-4.1-mini
 ```
@@ -105,13 +106,12 @@ OPENROUTER_MODEL=openai/gpt-4.1-mini
 | DeepSeek | `DEEPSEEK_API_KEY` | `DEEPSEEK_MODEL` |
 | GLM | `GLM_API_KEY` | `GLM_MODEL` |
 
-默认按 OpenRouter → DeepSeek → GLM 选择第一个已填写 key 的服务。如果填写了多个服务，
-可用 `ABB_MODEL_PROVIDER=deepseek` 或 `ABB_MODEL_PROVIDER=glm` 指定选择。
+使用 DeepSeek 或 GLM 时，分别设置 `ABB_MODEL_PROVIDER=deepseek` 或 `ABB_MODEL_PROVIDER=glm`。
 若使用 GLM，请确认 `GLM_API_BASE_URL` 与你的账号及所用 API 服务对应。
 需要网页搜索的 Agent 还需填写 `TAVILY_API_KEY`，具体以该 Agent 的配置为准。
 
-**ACP Agent**：未固定 provider 的接入 使用同一套 OpenRouter → DeepSeek → GLM 选择规则，
-无需强制填写 DeepSeek Key。有限制的部署保留独立配置：MiniMax Code 使用 `MINIMAX_API_KEY`；
+**ACP Agent** 未固定 provider 时使用相同的选择规则。
+有限制的部署保留独立配置。MiniMax Code 使用 `MINIMAX_API_KEY`，
 Claude ACP 使用支持 Anthropic Messages 的 `CODEX_*` 配置；Qwen Code 的原生网页搜索
 依赖 DashScope，因此仍需 `DASHSCOPE_API_KEY` 和 `QWEN_*`。Cline 还要求模型存在于其固定版本目录中。
 详见 [模型选择规则（英文）](../Model-Selection.md) 和 [`.env.example`](../../.env.example)。

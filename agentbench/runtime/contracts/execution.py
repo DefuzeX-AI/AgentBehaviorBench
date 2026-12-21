@@ -81,9 +81,11 @@ class RuntimeLimits:
 
     @classmethod
     def from_environment(cls, environ: Mapping[str, str]) -> "RuntimeLimits":
-        """Allow operators to budget slow first-time image preparation."""
+        """Allow operators to budget Docker preparation on busy hosts."""
         overrides = {}
         for name, key in (
+            ("command_seconds", "ABB_RUNTIME_COMMAND_TIMEOUT_SEC"),
+            ("startup_seconds", "ABB_RUNTIME_STARTUP_TIMEOUT_SEC"),
             ("build_seconds", "ABB_RUNTIME_BUILD_TIMEOUT_SEC"),
             ("preparation_seconds", "ABB_RUNTIME_PREPARATION_TIMEOUT_SEC"),
         ):

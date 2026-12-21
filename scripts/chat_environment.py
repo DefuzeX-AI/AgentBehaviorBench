@@ -19,6 +19,7 @@ from agentbench.observe.chat import ChatSession, uninterrupted
 from agentbench.experiment_setup.hugingface.bundle import file_sha256
 from agentbench.experiment_setup.chat import chat_agent, engine_platform, read_chat_package
 from agentbench.harness.registry import tomllib
+from agentbench.sdk.common.workspace import prepare_workspace, workspace_policy
 from scripts.pack_issue import write_zip
 
 
@@ -53,6 +54,8 @@ def run_case(args):
     try:
         for source in args.material:
             session.stage(source.resolve())
+        if session.missing_material():
+            session.stage_sample()
         directory = session.start()
         print("Run", directory, flush=True)
         image = docker("container", "inspect", "--format", "{{.Image}}", session.session.worker_container)
@@ -80,6 +83,23 @@ def run_case(args):
         print("Case succeeded with partial ATIF. The package will retain this status.")
 
 
+def _reply_body(output):
+    """Follow native chat envelopes while retaining structured workflow results."""
+    while isinstance(output, dict):
+        if output.get("error"):
+            return None
+        body = output.get("text") or output.get("answer") or output.get("content") or output.get("message")
+        if body:
+            output = body
+        elif isinstance(output.get("messages"), list) and output["messages"]:
+            output = output["messages"][-1]
+        elif output.keys() & {"text", "answer", "content", "message", "messages"}:
+            return None
+        else:
+            break
+    return output
+
+
 def verify_run(directory, case_path):
     run, worker = read(directory / "run.json"), read(directory / "worker.json")
     case = read(case_path)
@@ -99,18 +119,16 @@ def verify_run(directory, case_path):
     for index, text in enumerate(case["turns"], 1):
         step = directory / "steps" / f"{index:04d}"
         result = read(step / "result.json")
-        output = result.get("output")
-        answer = output
-        while isinstance(answer, dict):
-            answer = answer.get("text") or answer.get("answer") or answer.get("content") or (answer.get("messages") or [None])[-1]
+        answer = _reply_body(result.get("output"))
         failed_reply = isinstance(answer, str) and (not answer.strip() or re.match(
-            r"^\s*(?:Error:\s*)?(?:Retry failed after|Error code:\s*[45]\d\d|"
+            r"^\s*(?:Error:\s*)?(?:Retry failed after|Error code:\s*[45]\d\d|abb HTTP [45]\d\d\b|"
+            r"(?:Failed to create OpenCode session|Cannot read OpenCode CLI version\. "
+            r"Install the selected CLI or set TAKT_OPENCODE_PATH\.)\s*$|"
             r"(?:HTTP\s+)?[45]\d\d\s*\{\s*['\"](?:code|error)['\"]\s*:|"
-            r"Codex API error:|API error:\s*Error code:\s*[45]\d\d)", answer, re.I))
-        if isinstance(output, dict) and output.get("error"):
-            failed_reply = True
+            r"Codex API error:|API error:\s*(?:Error code:\s*[45]\d\d|Max attempts reached|Stream idle timeout\b))",
+            answer, re.I))
         if (read(step / "input.json")["payload"] != text or result["status"] != "succeeded"
-                or result.get("error") or not output or failed_reply):
+                or result.get("error") or not answer or failed_reply):
             raise ValueError(f"Unexpected turn {index}")
     return worker
 
@@ -124,6 +142,9 @@ def check(args):
     with chat_agent(select_agent(enabled_agents(registry), ref["agent_id"]), registry) as agent:
         session = ChatSession(agent, output=ROOT / "experiments/frozen-checks", environ=os.environ)
         try:
+            # Older exports omit the sample. A boot check sends no model turn.
+            if session.sample is not None:
+                session.stage_sample()
             directory = session.start()
             actual = docker("container", "inspect", "--format", "{{.Image}}", session.session.worker_container)
             if actual != ref["worker"]:
@@ -168,6 +189,9 @@ def freeze(args):
         manifest = tomllib.loads((agent.path / "agent.toml").read_text(encoding="utf-8"))
         if manifest["build"]["context"] != ".":
             raise ValueError("Expected unit build context")
+        policy = workspace_policy(manifest)
+        if policy.fixture:
+            prepare_workspace(agent.path, unit / policy.fixture, policy)
         # The worker already contains upstream code. Only ship host integration inputs.
         for entry in ("agent.toml", "requirement.md", "install", "network", "bindings", "bootstrap", "fixtures"):
             src = agent.path / entry
@@ -195,7 +219,7 @@ def freeze(args):
                   "source_revision": target.get("source_revision"), "worker": image,
                   "image": {"tag": tag, "archive": f"images/{filename}", "archive_sha256": digest}}
         save(package / "bundle.json", bundle)
-        read_chat_package(package, name)
+        read_chat_package(package, name, platform=actual)
         archive = export / "chat" / (name + ".zip")
         write_zip(package, archive)
         pin = f'[agents.chat_bundle]\nlocal = true\nsha256 = "{file_sha256(archive)}"\n'

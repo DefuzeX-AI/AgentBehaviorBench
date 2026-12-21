@@ -101,10 +101,11 @@ test -f .env || cp .env.example .env
 
 The target Agent needs a model to execute tasks. Fill in `.env` according to its integration.
 
-**LangGraph Agents**: choose OpenRouter, DeepSeek, or GLM and supply the service's
-API key and model name. For example, with OpenRouter:
+**LangGraph Agents** use `ABB_MODEL_PROVIDER=defuze_server` and `KUMA_API_KEY`
+by default. To use OpenRouter, configure the provider, key and model together.
 
 ```dotenv
+ABB_MODEL_PROVIDER=openrouter
 OPENROUTER_API_KEY=
 OPENROUTER_MODEL=openai/gpt-4.1-mini
 ```
@@ -117,14 +118,13 @@ that supports the target Agent's required capabilities:
 | DeepSeek | `DEEPSEEK_API_KEY` | `DEEPSEEK_MODEL` |
 | GLM | `GLM_API_KEY` | `GLM_MODEL` |
 
-By default, ABB selects the first nonempty key in the order OpenRouter → DeepSeek → GLM.
-If you configure several services, set `ABB_MODEL_PROVIDER=deepseek` or
-`ABB_MODEL_PROVIDER=glm` to select one explicitly. For GLM, check that
+Set `ABB_MODEL_PROVIDER=deepseek` or `ABB_MODEL_PROVIDER=glm` to select the
+corresponding service. For GLM, check that
 `GLM_API_BASE_URL` matches your account and API service. Agents using web search
 also need `TAVILY_API_KEY`, as specified by their configuration.
 
-**ACP Agents** without a provider pin use the same OpenRouter -> DeepSeek -> GLM
-selection. DeepSeek is optional. Constrained deployments retain dedicated settings:
+**ACP Agents** without a provider pin use the same selection.
+Constrained deployments retain dedicated settings:
 MiniMax Code requires `MINIMAX_API_KEY`; Claude ACP needs its Anthropic Messages
 `CODEX_*` endpoint; Qwen Code's native web search requires DashScope and `QWEN_*` settings.
 Cline also requires a model in its pinned provider catalog.

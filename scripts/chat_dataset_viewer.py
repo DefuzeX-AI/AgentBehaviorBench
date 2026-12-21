@@ -1,5 +1,6 @@
 """Generate a Hugging Face card and a JSONL catalog from the published chat registry."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
@@ -80,10 +81,8 @@ def catalog(repo, arch, registry_path=None):
     raw_registry = registry_path.read_bytes() if registry_path else fetch(f"{hub}/resolve/{metadata['sha']}/{registry}")
     data = tomllib.loads(raw_registry.decode("utf-8-sig"))
     platform = "linux/" + arch
-    rows = []
-    for agent in sorted(data["agents"], key=lambda item: item["agent_id"]):
-        if not agent.get("enabled", True):
-            continue
+
+    def verified_row(agent):
         name = agent["agent_id"]
         pin = agent["chat_bundle"]["platforms"][platform]
         url = pin["huggingface_url"]
@@ -100,13 +99,22 @@ def catalog(repo, arch, registry_path=None):
         if (bundle["agent_id"] != name or bundle["platform"] != platform
                 or files[path]["lfs"]["sha256"] != image["archive_sha256"]):
             raise ValueError(f"Worker identity mismatch for {name}")
-        rows.append(dict(agent=name, description=DESCRIPTIONS.get(name, unit.get("display_name", name)),
-                         framework=agent["framework"], platform=platform,
-                         image_mb=round(files[path]["size"] / 1_000_000, 2),
-                         atif_status=bundle["atif_status"],
-                         command=f"agentbench chat {name} --registry {registry}",
-                         upstream=agent["source"], source_revision=bundle["source_revision"],
-                         package_url=url, image_url=url.rsplit("/chat/", 1)[0] + "/" + path))
+        # Existing deployment notes describe the amd64 validation runs only.
+        description = unit.get("display_name", name)
+        if arch == "amd64":
+            description = DESCRIPTIONS.get(name, description)
+        return dict(agent=name, description=description,
+                    framework=agent["framework"], platform=platform,
+                    image_mb=round(files[path]["size"] / 1_000_000, 2),
+                    atif_status=bundle["atif_status"],
+                    command=f"agentbench chat {name} --registry {registry}",
+                    upstream=agent["source"], source_revision=bundle["source_revision"],
+                    package_url=url, image_url=url.rsplit("/chat/", 1)[0] + "/" + path)
+
+    # Only fetch the small metadata packages. map preserves registry sort order.
+    enabled = (agent for agent in data["agents"] if agent.get("enabled", True))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        rows = list(pool.map(verified_row, sorted(enabled, key=lambda item: item["agent_id"])))
     if not rows or len({r["agent"] for r in rows}) != len(rows):
         raise ValueError("Empty or duplicate environment registrations")
     return rows

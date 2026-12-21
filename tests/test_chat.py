@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from agentbench.observe import chat as host
+from agentbench.observe.store import atomic_json
 from agentbench.runtime.agentcontainer import chat as worker
 from agentbench.runtime.agentcontainer import mailbox
 
@@ -44,7 +45,7 @@ def fake_invoke(fail_on=None, failure_status="failed"):
                   "output": None if failed else f"reply {len(session.history)}: {envelope['input']}"}
         if failed:
             result.update(error="boom", session_usable=False)
-        (Path(output) / "result.json").write_text(json.dumps(result), encoding="utf-8")
+        atomic_json(Path(output) / "result.json", result)
         return 0 if not failed else 1
     return invoke
 

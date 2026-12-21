@@ -252,7 +252,7 @@ agentbench chat --list
 | `-h, --help` | Show help for this command and exit. | `--help` |
 | `AGENT` | Enabled Agent ID; required unless `--list` is given. | `openclaw` |
 | `--list` | Print a table of the enabled Agent IDs and their sources (`-` when none is recorded), then exit. | `--list` |
-| `--registry PATH` | Choose the Agent registry. Default: project resources/registry.toml. | `--registry resources/registry.toml` |
+| `--registry PATH` | Use only this registry. By default, chat selects an enabled Agent from `resources/registry.toml` and discovers frozen environments for the Docker server architecture. | `--registry resources/registry-arm64.toml` |
 | `--output DIR` | Chat artifact root; each chat creates a subdirectory named by its 8-character run ID. Default: results/chat. | `--output results/chat` |
 | `--env-file PATH` | Load another environment file. Default: project .env. Exported shell variables take precedence. | `--env-file .env.testing` |
 | `--model MODEL` | Override ABB's replacement target model. Default: the selected provider's configuration. | `--model deepseek-flash` |
