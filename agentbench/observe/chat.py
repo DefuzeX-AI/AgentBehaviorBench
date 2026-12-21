@@ -124,7 +124,8 @@ class ChatSession:
         """The Agent's declared sample project, or None."""
         if self.policy.initial_state != "fixture":
             return None
-        return (Path(self.agent.path) / self.policy.fixture).resolve()
+        sample = (Path(self.agent.path) / self.policy.fixture).resolve()
+        return sample if sample.is_dir() else None
 
     @property
     def needs_material(self):
@@ -479,6 +480,12 @@ def _measure(source):
     return measure(source)
 
 
+def startup_message(agent):
+    if getattr(agent, "worker_image", None):
+        return f"Starting {agent.agent_id} from the verified worker."
+    return f"Starting {agent.agent_id}; the first image build can take several minutes."
+
+
 def run_chat(agent, *, output, environ, timeout=None, read=input, write=print, session_factory=ChatSession,
              choose=None, waiting=None, prepare_first=True):
     """Stage files until /start, then converse until /exit, end of input or Ctrl+C.
@@ -508,7 +515,7 @@ def run_chat(agent, *, output, environ, timeout=None, read=input, write=print, s
     except KeyboardInterrupt:
         write("\nLeft before starting; nothing was run.")
         return {"status": "not_started"}
-    write(f"Starting {agent.agent_id}; the first image build can take several minutes.")
+    write(startup_message(agent))
     status, error = "succeeded", None
     choice = None
     try:

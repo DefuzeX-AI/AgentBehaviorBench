@@ -32,7 +32,7 @@ export default function PreparePanel({ agentId, phase, prepare, description, upl
   };
   return <div className="chat-prepare">
     <h3>{starting ? <><Spin size="small" /> Starting {agentId}…</> : <>{agentId} has not been started</>}</h3>
-    {starting ? <p>The first image build can take several minutes. The message box opens when the Agent is running.</p> : <>
+    {starting ? <p>The message box opens when the Agent is running.</p> : <>
       {description && <p>{description}</p>}
       <p>Files added now are in <code>{prepare?.target}</code> when the Agent starts.</p>
     </>}

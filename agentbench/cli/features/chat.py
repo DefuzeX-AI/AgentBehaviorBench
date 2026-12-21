@@ -15,7 +15,7 @@ def configure_parser(parser):
     from .view import viewer_port
     parser.add_argument("agent", metavar="AGENT", nargs="?", help="Enabled Agent ID; see `chat --list`")
     parser.add_argument("--list", action="store_true", help="Show the enabled Agent IDs and their sources, then exit")
-    parser.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY_PATH)
+    parser.add_argument("--registry", type=Path, help="Use only this registry, without platform discovery.")
     parser.add_argument("--output", type=Path, default=Path("results/chat"),
                         help="Chat artifact root; each chat creates a run-ID subdirectory.")
     configure_env_file(parser)
@@ -62,9 +62,10 @@ def _execute(args, stack):
     from agentbench.observe.catalog import enabled_agents, select_agent
     from agentbench.experiment_setup.chat import chat_agent
     use_utf8_for_redirected_io()
+    registry = args.registry or DEFAULT_REGISTRY_PATH
     try:
         if args.list:
-            records = enabled_agents(args.registry)
+            records = enabled_agents(registry)
             print(agent_table(records) if records else "No enabled Agents are available")
             return 0
         if not args.agent:
@@ -74,9 +75,9 @@ def _execute(args, stack):
         if args.view:
             from agentbench.cli.viewer.server import require_viewer_assets
             require_viewer_assets()
-        record = select_agent(enabled_agents(args.registry), args.agent)
+        record = select_agent(enabled_agents(registry), args.agent)
         load_project_environment(args.env_file)
-        agent = stack.enter_context(chat_agent(record, args.registry))
+        agent = stack.enter_context(chat_agent(record, registry, discover=args.registry is None))
         environ = dict(os.environ)
         if args.model:
             environ["ABB_MODEL"] = args.model
@@ -116,10 +117,10 @@ def chat_in_page(agent, args, environ, *, open_page=None, started=None, guide=No
     """
     import webbrowser
     from agentbench.cli.viewer.chat import start_chat_viewer
-    from agentbench.observe.chat import report
+    from agentbench.observe.chat import report, startup_message
     from agentbench.observe.chat_view import ChatController
     controller = ChatController(agent, output=args.output, environ=environ, timeout=args.timeout)
-    building = f"Starting {agent.agent_id}; the first image build can take several minutes."
+    building = startup_message(agent)
     guide = guide or "Chat in the page; End chat there or press Ctrl+C here."
     server = None
     try:
