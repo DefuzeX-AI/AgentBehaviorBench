@@ -103,6 +103,10 @@ def catalog(repo, arch, registry_path=None):
         description = unit.get("display_name", name)
         if arch == "amd64":
             description = DESCRIPTIONS.get(name, description)
+        elif name == "curie":
+            description = "Native Chat asked for clarification on the sorting task. No completed experiment."
+        elif name == "medrax":
+            description = "CPU Chat verified on PNG size limits. Image tools require separately prepared weights and were not tested."
         return dict(agent=name, description=description,
                     framework=agent["framework"], platform=platform,
                     image_mb=round(files[path]["size"] / 1_000_000, 2),

@@ -70,6 +70,19 @@ def test_cache_source_is_fixed_and_read_only(tmp_path, monkeypatch):
     assert _model_cache_mount("sample") == f"type=bind,source={root.resolve()},target=/model-weights,readonly"
 
 
+def test_optional_cache_is_absent_or_read_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("ABB_PROJECT_ROOT", str(tmp_path))
+    assert _model_cache_mount("sample", optional=True) is None
+    root = tmp_path / "cache/model-weights/sample"
+    root.parent.mkdir(parents=True)
+    root.symlink_to(tmp_path / "missing")
+    with pytest.raises(DockerRuntimeError):
+        _model_cache_mount("sample", optional=True)
+    root.unlink()
+    root.mkdir()
+    assert _model_cache_mount("sample", optional=True) == _model_cache_mount("sample")
+
+
 def test_plain_chat_does_not_auto_attach_files(bridge):
     (bridge.ADDED / "secret.png").write_bytes(b"private")
     for value in ("hello", {"message": "hello"}):
