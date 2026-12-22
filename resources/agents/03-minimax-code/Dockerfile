@@ -26,4 +26,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends chromium libnss
 COPY abb-chromium /usr/local/bin/abb-chromium
 RUN chmod 755 /usr/local/bin/abb-chromium
 COPY zz-abb-lean /etc/chromium.d/zz-abb-lean
+# The pinned Git source can be restored with owner-only permissions. The build
+# copies assets into dist and preserves those modes, so expose the generated
+# runtime artifacts to the non-root ACP process.
+RUN chmod -R a+rX /opt/agent/agent/dist
+ENV MAVIS_BUILTIN_AGENTS_V2_DIR=/opt/agent/agent/dist/assets/agents
 USER agent
+RUN test -r "$MAVIS_BUILTIN_AGENTS_V2_DIR/builtin-agents.json"
