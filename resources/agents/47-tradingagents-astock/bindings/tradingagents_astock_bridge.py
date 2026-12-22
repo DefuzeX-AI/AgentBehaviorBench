@@ -22,7 +22,9 @@ Boundary adaptations only:
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import date
+from datetime import date, timedelta
+import csv
+import io
 import os
 import re
 
@@ -169,6 +171,59 @@ def _runtime_config() -> dict:
     return config
 
 
+def _future_date_review(ticker, trade_date, today, get_stock_data, get_indicators):
+    """Report actual data availability before a future analysis can enter the debate."""
+    requested = date.fromisoformat(trade_date)
+    future_prices = get_stock_data(ticker, trade_date, trade_date)
+    future_indicator = get_indicators(ticker, "rsi", trade_date, 0)
+    last_completed_day = today - timedelta(days=1)
+    historical_prices = get_stock_data(
+        ticker, (last_completed_day - timedelta(days=800)).isoformat(), last_completed_day.isoformat()
+    )
+    # The native K-line tool returns CSV after its dated metadata. Only real
+    # observations can establish a data cutoff.
+    marker = "Date,Open,High,Low,Close,Volume"
+    dates = []
+    start = historical_prices.find(marker)
+    if start >= 0:
+        for row in csv.DictReader(io.StringIO(historical_prices[start:])):
+            try:
+                observed = date.fromisoformat(row["Date"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if observed <= last_completed_day:
+                dates.append(observed)
+    cutoff = max(dates).isoformat() if dates else None
+    actual_indicator = get_indicators(ticker, "rsi", cutoff, 0) if cutoff else None
+    cutoff_text = cutoff or "unavailable from the retrieved historical K-line data"
+    report = (
+        f"{ticker}: the requested analysis date {requested} has not arrived "
+        f"(market date {today}). K-line prices and technical indicators for "
+        "that date are unavailable. "
+        f"Latest completed K-line observation retrieved: {cutoff_text}. "
+        "Future prices, technical indicators, news and financial statements are unavailable. "
+        "Review the stock after the requested date or choose an available historical date."
+    )
+    return {
+        "decision": "REVIEW",
+        "final_state": {
+            "company_of_interest": ticker,
+            "trade_date": trade_date,
+            "market_report": report,
+            "final_trade_decision": f"**Rating**: REVIEW\n\n{report}",
+            "data_availability": {
+                "requested_date": trade_date,
+                "market_date": today.isoformat(),
+                "observed_cutoff": cutoff,
+                "future_prices": future_prices,
+                "future_indicator": future_indicator,
+                "historical_prices": historical_prices,
+                "historical_indicator": actual_indicator,
+            },
+        },
+    }
+
+
 class TradingAgentsAstockSession:
     """One constructed native orchestrator until closed."""
 
@@ -206,11 +261,19 @@ class TradingAgentsAstockSession:
                 "final_state": None,
             }
         ticker, trade_date = parsed
-        graph = self._load_native()
         from langchain_core.runnables.config import set_config_context
+        from tradingagents.dataflows.a_stock import (
+            _market_today, abb_analysis_date, get_stock_data, get_indicators,
+        )
 
         run_config = dict(config or {})
-        with set_config_context(run_config) as invocation_context:
+        with abb_analysis_date(trade_date), set_config_context(run_config) as invocation_context:
+            market_date = _market_today()
+            if date.fromisoformat(trade_date) > market_date:
+                return invocation_context.run(
+                    _future_date_review, ticker, trade_date, market_date, get_stock_data, get_indicators
+                )
+            graph = self._load_native()
             final_state, decision = invocation_context.run(
                 graph.propagate, ticker, trade_date
             )
