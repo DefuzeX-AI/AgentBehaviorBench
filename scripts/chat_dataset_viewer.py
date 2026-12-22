@@ -105,6 +105,12 @@ def catalog(repo, arch, registry_path=None):
             description = DESCRIPTIONS.get(name, description)
         elif name == "curie":
             description = "Native Chat asked for clarification on the sorting task. No completed experiment."
+        elif name == "joysafeter":
+            description = ("Workflow design only. Returned an editorial manager, two specialists and two edges. "
+                           "The wider backend and a security prompt example are omitted.")
+        elif name == "testzeus-hercules":
+            description = ("Functional testing build without security or CAPTCHA tools. Chromium reported that "
+                           "the example page was unreachable. The heading assertion did not pass.")
         elif name == "medrax":
             description = "CPU Chat verified on PNG size limits. Image tools require separately prepared weights and were not tested."
         return dict(agent=name, description=description,
