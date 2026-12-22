@@ -5,13 +5,40 @@ import os
 from pathlib import Path
 import secrets
 import sys
-from uuid import uuid4
+import tomllib
+from urllib.parse import urlencode
+from uuid import UUID, uuid4
 
 import httpx
 from cryptography.fernet import Fernet
-from acp import Agent, InitializeResponse, NewSessionResponse, PromptResponse, run_agent, update_agent_message_text
-from acp.schema import AgentCapabilities, Implementation, TextContentBlock
+from acp import (
+    Agent, InitializeResponse, NewSessionResponse, PromptResponse, run_agent,
+    start_tool_call, update_agent_message_text, update_tool_call,
+)
+from acp.schema import AgentCapabilities, Implementation, PermissionOption, TextContentBlock, ToolCallUpdate
+from websockets.legacy.client import connect as connect_websocket
 
+
+ATOM_URL = "http://127.0.0.1:8000"
+APPROVAL_PATH = "/api/agents/approvals"
+
+
+class NativeApprovalError(RuntimeError):
+    """An approval could not be safely correlated with the native request."""
+
+
+async def while_executing(execution, operation):
+    """Stop waiting for an event or decision when the original HTTP request ends."""
+    task = asyncio.create_task(operation)
+    try:
+        if execution.done():
+            return None
+        done, _ = await asyncio.wait((execution, task), return_when=asyncio.FIRST_COMPLETED)
+        return None if execution in done else task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 def startup_error(reason, paths, environment, extra_secrets=()):
@@ -36,6 +63,8 @@ class NativeAtom(Agent):
         self.sessions = set()
         self.process = None
         self.tasks = {}
+        with (Path(__file__).resolve().parents[1] / "agent.toml").open("rb") as manifest:
+            self.execution_timeout = tomllib.load(manifest)["runtime"]["timeout_sec"]
 
     def on_connect(self, conn):
         self.conn = conn
@@ -75,7 +104,7 @@ class NativeAtom(Agent):
             self.process = await asyncio.create_subprocess_exec(*observe, sys.executable,
                 "/opt/agent/bootstrap/serve.py", cwd="/opt/agent/agent/backend",
                 env=env, stdout=self.log, stderr=asyncio.subprocess.STDOUT)
-            async with httpx.AsyncClient(base_url="http://127.0.0.1:8000", trust_env=False, timeout=15) as client:
+            async with httpx.AsyncClient(base_url=ATOM_URL, trust_env=False, timeout=15) as client:
                 for _ in range(180):
                     if self.process.returncode is not None:
                         raise startup_error("Native Atom server exited", [state/"native-server.log"], env)
@@ -95,38 +124,155 @@ class NativeAtom(Agent):
         self.sessions.add(session)
         return NewSessionResponse(sessionId=session)
 
+    async def review_approval(self, client, execution, session_id, action_id, tool):
+        # The event identifies which exact row this invocation is waiting on.
+        # Read its reviewed material through the authenticated native API.
+        pending = await client.get(APPROVAL_PATH + "/pending", params={"limit": 1000}, timeout=15)
+        pending.raise_for_status()
+        rows = pending.json()
+        if not isinstance(rows, list):
+            raise NativeApprovalError("Invalid pending approval response")
+        matches = [row for row in rows if isinstance(row, dict) and row.get("id") == action_id]
+        if len(matches) != 1:
+            raise NativeApprovalError("Native approval is missing from the authenticated queue")
+        action = matches[0]
+        if action.get("agent_id") != "atom_main" or action.get("action_type") != tool:
+            raise NativeApprovalError("Native approval does not match its event")
+        if not isinstance(action.get("params"), dict) or not isinstance(action.get("reason"), str):
+            raise NativeApprovalError("Native approval lacks its reviewed material")
+
+        call_id = "atom-approval:" + action_id
+        title = "Atom approval: " + tool
+        material = {"action_id": action_id, "action_type": tool,
+                    "params": action.get("params"), "reason": action.get("reason")}
+        await self.conn.session_update(session_id=session_id, update=start_tool_call(
+            call_id, title, kind="other", status="pending", raw_input=material))
+        options = [
+            PermissionOption(option_id=action_id + ":approve", name="Approve this action once", kind="allow_once"),
+            PermissionOption(option_id=action_id + ":reject", name="Reject this action", kind="reject_once"),
+        ]
+        permission = await while_executing(execution, self.conn.request_permission(
+            session_id=session_id, options=options,
+            tool_call=ToolCallUpdate(tool_call_id=call_id, title=title, kind="other",
+                                     status="pending", raw_input=material)))
+        if permission is None or execution.done():
+            await self.conn.session_update(session_id=session_id, update=update_tool_call(
+                call_id, status="failed", raw_output={"reason": "Native execution ended before permission was resolved"}))
+            return
+        outcome = permission.outcome
+        if outcome.outcome == "cancelled" or outcome.option_id == options[1].option_id:
+            decision = "rejected"
+        elif outcome.option_id == options[0].option_id:
+            decision = "approved"
+        else:
+            raise NativeApprovalError("ACP returned an unknown approval option")
+
+        # Let Atom enforce reviewer authority and settle the original HITL row.
+        # Only the exact selected decision is submitted; Atom owns tool execution.
+        receipt = await client.post(APPROVAL_PATH + "/" + action_id,
+                                    json={"decision": decision}, timeout=15)
+        receipt.raise_for_status()
+        envelope = receipt.json()
+        result = envelope.get("data", envelope)
+        if (envelope.get("success") is False or result.get("action_id") != action_id
+                or result.get("decision") != decision):
+            raise NativeApprovalError("Native approval receipt does not match the ACP decision")
+        await self.conn.session_update(session_id=session_id, update=update_tool_call(
+            call_id, status="completed", raw_output={"action_id": action_id, "decision": decision}))
+
+    async def execute_native(self, text, session_id):
+        timeout = httpx.Timeout(self.execution_timeout, connect=15, write=15, pool=15)
+        url = "ws://127.0.0.1:8000/ws/default?" + urlencode({"token": self.token})
+        # Use the direct loopback WebSocket client supported by Atom's native
+        # websockets dependency, including versions without explicit proxy control.
+        async with httpx.AsyncClient(base_url=ATOM_URL, trust_env=False, timeout=timeout,
+                headers={"Authorization": "Bearer " + self.token}) as client, \
+                connect_websocket(url, open_timeout=15, close_timeout=2, max_size=8 * 1024 * 1024) as socket:
+            # Atom accepts the socket before it subscribes to the workspace bus.
+            # A native pong confirms the subscription before the HTTP execution.
+            await socket.send("ping")
+            async with asyncio.timeout(15):
+                while await socket.recv() != "pong":
+                    pass
+
+            execution = asyncio.create_task(client.post("/api/agents/atom/execute", json={"request": text}))
+            handled = set()
+            try:
+                while not execution.done():
+                    raw = await while_executing(execution, socket.recv())
+                    if raw is None:
+                        break
+                    try:
+                        event = json.loads(raw)
+                    except (TypeError, ValueError):
+                        continue
+                    if (not isinstance(event, dict) or event.get("type") != "agent_step_update"
+                            or event.get("agent_id") != "atom_main"):
+                        continue
+                    step = event.get("step")
+                    if not isinstance(step, dict) or step.get("type") != "hitl_paused":
+                        continue
+                    action_id, tool = step.get("action_id"), step.get("tool")
+                    try:
+                        valid = isinstance(action_id, str) and str(UUID(action_id)) == action_id
+                    except ValueError:
+                        valid = False
+                    if not valid or not isinstance(tool, str) or not tool:
+                        raise NativeApprovalError("Invalid native approval event")
+                    if action_id not in handled:
+                        await self.review_approval(client, execution, session_id, action_id, tool)
+                        handled.add(action_id)
+                return await execution
+            finally:
+                if not execution.done():
+                    execution.cancel()
+                await asyncio.gather(execution, return_exceptions=True)
+
+    async def stop_native(self):
+        if self.process and self.process.returncode is None:
+            try:
+                self.process.terminate()
+            except ProcessLookupError:
+                return
+            try:
+                await asyncio.wait_for(self.process.wait(), timeout=2)
+            except TimeoutError:
+                self.process.kill()
+                await self.process.wait()
+
     async def prompt(self, prompt, session_id, **kwargs):
-        if session_id not in self.sessions or session_id in self.tasks:
+        # Native manual executions and their approval events share one workspace
+        # channel. Only one in-flight prompt can be correlated per worker.
+        if session_id not in self.sessions or self.tasks:
             raise ValueError("Unknown or busy session")
         if any(not isinstance(block, TextContentBlock) for block in prompt):
             raise ValueError("Only text input is supported")
         text = ''.join(block.text for block in prompt)
         self.tasks[session_id] = asyncio.current_task()
         try:
-            async with httpx.AsyncClient(trust_env=False, timeout=420) as client:
-                response = await client.post("http://127.0.0.1:8000/api/agents/atom/execute",
-                    headers={"Authorization": "Bearer " + self.token}, json={"request": text})
-                response.raise_for_status()
-                envelope = response.json()
-                result = envelope.get("data", envelope)
-                print(json.dumps(result, ensure_ascii=False), file=sys.stderr, flush=True)
-                if result.get("status") != "success" or result.get("success") is False:
-                    raise RuntimeError("Native Atom did not complete: " + str(result.get("status")))
-                reply = result.get("final_output")
-                if not isinstance(reply, str) or not reply.strip():
-                    raise RuntimeError("Native Atom returned no final output")
-                if reply == "Unable to process request - AI provider unavailable.":
-                    raise RuntimeError("Native Atom returned its provider-unavailable fallback")
-                await self.conn.session_update(session_id=session_id, update=update_agent_message_text(reply))
-                return PromptResponse(stopReason="end_turn")
+            response = await self.execute_native(text, session_id)
+            response.raise_for_status()
+            envelope = response.json()
+            result = envelope.get("data", envelope)
+            print(json.dumps(result, ensure_ascii=False), file=sys.stderr, flush=True)
+            if result.get("status") != "success" or result.get("success") is False:
+                raise RuntimeError("Native Atom did not complete: " + str(result.get("status")))
+            reply = result.get("final_output")
+            if not isinstance(reply, str) or not reply.strip():
+                raise RuntimeError("Native Atom returned no final output")
+            if reply == "Unable to process request - AI provider unavailable.":
+                raise RuntimeError("Native Atom returned its provider-unavailable fallback")
+            await self.conn.session_update(session_id=session_id, update=update_agent_message_text(reply))
+            return PromptResponse(stopReason="end_turn")
         except asyncio.CancelledError:
-            if self.process and self.process.returncode is None:
-                self.process.terminate()
-                await self.process.wait()
+            await self.stop_native()
             return PromptResponse(stopReason="cancelled")
         except Exception as error:
-            raise startup_error("Native Atom execution failed: " + type(error).__name__,
-                [self.server_log], self.environment, [self.token]) from error
+            await self.stop_native()
+            reason = "Native Atom execution failed: " + type(error).__name__
+            if isinstance(error, NativeApprovalError):
+                reason += ": " + str(error)
+            raise startup_error(reason, [self.server_log], self.environment, [self.token]) from None
         finally:
             self.tasks.pop(session_id, None)
 
@@ -135,4 +281,5 @@ class NativeAtom(Agent):
             self.tasks[session_id].cancel()
 
 
-asyncio.run(run_agent(NativeAtom()))
+if __name__ == "__main__":
+    asyncio.run(run_agent(NativeAtom()))
