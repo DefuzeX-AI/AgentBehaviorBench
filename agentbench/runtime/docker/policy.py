@@ -93,7 +93,7 @@ class DockerPolicy:
         )
 
 
-def with_resource_limits(arguments, limits) -> tuple[str, ...]:
+def with_resource_limits(arguments, limits, *, nvidia_cdi=False) -> tuple[str, ...]:
     """Apply per-Agent limits and optional GPU allocation.
 
     ``limits`` is the Agent's validated ``[runtime.resources]``; a limit it leaves
@@ -106,6 +106,8 @@ def with_resource_limits(arguments, limits) -> tuple[str, ...]:
             if value is not None and argument.startswith(prefix):
                 argument = f"{prefix}{value}"
         replaced.append(argument)
-    if limits.gpus:
+    if limits.gpus == 1 and nvidia_cdi:
+        replaced.append("--device=nvidia.com/gpu=0")
+    elif limits.gpus:
         replaced.append(f"--gpus={limits.gpus}")
     return tuple(replaced)

@@ -21,6 +21,8 @@ def describe_environment(arguments, *, workdir, egress, interception, timeout):
             mounts.append({'path': path, 'kind': 'tmpfs', 'read_only': 'ro' in parts,
                            'executable': 'noexec' not in parts,
                            'size': next((part[5:] for part in parts if part.startswith('size=')), None)})
+        elif argument == '--device=nvidia.com/gpu=0':
+            values['gpus'] = '1'
         elif argument.startswith(('--cpus=', '--memory=', '--pids-limit=', '--gpus=')):
             key, value = argument[2:].split('=', 1)
             values[key] = value

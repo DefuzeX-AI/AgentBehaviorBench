@@ -366,7 +366,10 @@ class DockerRuntime:
                 "--workdir",
                 config.workdir,
                 # An Agent's declared CPU, memory and process limits replace the policy's.
-                *with_resource_limits(self._policy.run_arguments(), config.resources),
+                *with_resource_limits(
+                    self._policy.run_arguments(), config.resources,
+                    nvidia_cdi=config.resources.gpus == 1 and self._has_nvidia_cdi(preparation),
+                ),
             ]
             if config.resources.offline_runner:
                 self._require_non_root_image(image, deadline=preparation)
@@ -823,6 +826,16 @@ class DockerRuntime:
         self._run("start", name, deadline=deadline)
         self._run("exec", name, "python", "-I", "-B", "/opt/agent/bootstrap/offline_runner.py",
                   "--check", deadline=deadline)
+
+    def _has_nvidia_cdi(self, deadline: Deadline | None) -> bool:
+        # Some engines route an unqualified GPU request to the wrong vendor.
+        # Older Docker versions lack DiscoveredDevices and use --gpus as before.
+        result = self._run_quiet(
+            "info", "--format", "{{range .DiscoveredDevices}}{{println .Source .ID}}{{end}}",
+            capture=True, deadline=deadline,
+        )
+        return (result is not None and result.returncode == 0
+                and "cdi nvidia.com/gpu=0" in result.stdout.splitlines())
 
     def _require_non_root_image(self, image: str, *, deadline: Deadline | None = None) -> None:
         result = self._run(

@@ -2,13 +2,14 @@
 import base64
 import importlib.util
 from pathlib import Path
+from subprocess import CompletedProcess
 
 import pytest
 
 from agentbench.runtime.agentcontainer.config import ContainerConfigurationError, ResourceLimits
 from agentbench.runtime.docker.environment import describe_environment
 from agentbench.runtime.docker.policy import DockerPolicy, EgressSettings, with_resource_limits
-from agentbench.runtime.docker.runtime import DockerRuntimeError, _model_cache_mount
+from agentbench.runtime.docker.runtime import DockerRuntime, DockerRuntimeError, _model_cache_mount
 
 
 @pytest.fixture
@@ -29,6 +30,24 @@ def test_gpu_is_opt_in_and_recorded():
     arguments = with_resource_limits(default, limits)
     assert limits.model_cache and arguments.count("--gpus=1") == 1
     assert "--cap-drop=ALL" in arguments and "--security-opt=no-new-privileges" in arguments
+    env = describe_environment(arguments, workdir="/opt/agent", egress=EgressSettings(),
+                               interception=None, timeout=3000)
+    assert env.as_dict()["limits"]["gpus"] == "1"
+
+
+@pytest.mark.parametrize("code,devices,expected", [
+    (0, "cdi nvidia.com/gpu=0\ncdi nvidia.com/gpu=all\n", "--device=nvidia.com/gpu=0"),
+    (0, "cdi nvidia.com/gpu=all\n", "--gpus=1"),
+    (1, "", "--gpus=1"),
+])
+def test_single_gpu_discovery_and_environment(monkeypatch, code, devices, expected):
+    runtime = DockerRuntime()
+    monkeypatch.setattr(runtime, "_run_quiet", lambda *args, **kw: CompletedProcess(args, code, devices))
+    cdi = runtime._has_nvidia_cdi(None)
+    default = DockerPolicy().run_arguments()
+    assert with_resource_limits(default, ResourceLimits(), nvidia_cdi=cdi) == default
+    arguments = with_resource_limits(default, ResourceLimits.from_table({"gpus": 1}), nvidia_cdi=cdi)
+    assert arguments == (*default, expected)
     env = describe_environment(arguments, workdir="/opt/agent", egress=EgressSettings(),
                                interception=None, timeout=3000)
     assert env.as_dict()["limits"]["gpus"] == "1"
