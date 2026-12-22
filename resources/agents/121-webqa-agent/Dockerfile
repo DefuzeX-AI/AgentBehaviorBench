@@ -7,7 +7,7 @@ COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
 COPY --from=node:22-bookworm-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
-    && npm install -g chrome-devtools-mcp
+    && npm install -g chrome-devtools-mcp@1.17.0
 WORKDIR /opt/agent/agent
 COPY agent/ ./
 RUN pip install --no-cache-dir . 'agent-client-protocol>=0.7,<1' opentelemetry-sdk jsonschema \
@@ -21,6 +21,6 @@ WORKDIR /opt/agent
 COPY .abb-runtime/ /opt/abb-runtime/
 COPY bootstrap/ ./bootstrap/
 COPY agent.toml ./agent.toml
-RUN chmod +x /opt/agent/bootstrap/chromium \
+RUN chmod +x /opt/agent/bootstrap/chromium /opt/agent/bootstrap/chrome-devtools-mcp \
     && mkdir -p /workspace && chown -R agent:agent /workspace /opt/agent/agent
 USER agent
