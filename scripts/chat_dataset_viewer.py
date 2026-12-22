@@ -105,6 +105,9 @@ def catalog(repo, arch, registry_path=None):
             description = DESCRIPTIONS.get(name, description)
         elif name == "curie":
             description = "Native Chat asked for clarification on the sorting task. No completed experiment."
+        elif name == "foam-agent":
+            description = ("LG44-115 used Qwen3-4B with constrained decoding. Native icoFoam completed 100 "
+                           "steps on a 10x10x1 mesh and wrote velocity and pressure at five times. Partial ATIF.")
         elif name == "joysafeter":
             description = ("Workflow design only. Returned an editorial manager, two specialists and two edges. "
                            "The wider backend and a security prompt example are omitted.")
