@@ -30,7 +30,7 @@ class DockerCommandRunner:
     def run(
         self, args: Sequence[str], *, control: RunControl | None = None,
         timeout: float = 60, deadline: Deadline | None = None,
-        cleanup: bool = False, log_directory: Path | None = None,
+        cleanup: bool = False, log_directory: Path | None = None, stdin=None,
     ) -> subprocess.CompletedProcess[str]:
         own_deadline = Deadline.after(timeout)
         if deadline is not None:
@@ -50,7 +50,8 @@ class DockerCommandRunner:
         ) as stderr:
             process = self.start(
                 args, control=None if cleanup else control,
-                stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
+                stdin=subprocess.DEVNULL if stdin is None else stdin, stdout=stdout, stderr=stderr,
+                **(_own_process_group() if cleanup else {}),
             )
             try:
                 while True:
@@ -99,6 +100,17 @@ class DockerCommandRunner:
                 # Popen.args can contain docker create --env credentials. Hide
                 # both the raw exception and its implicit traceback context.
                 raise DockerCommandTimeout('Docker client did not stop after termination') from None
+
+
+def _own_process_group() -> dict[str, object]:
+    """Keep a console Ctrl+C away from a cleanup client.
+
+    The interrupt that ends a run reaches every process of the console. A
+    removal that is killed by it leaves the container or network behind.
+    """
+    if os.name == "nt":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
 
 
 def _tail(stream, maximum: int = 2 * 1024 * 1024) -> str:

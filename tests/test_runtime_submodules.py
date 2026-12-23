@@ -10,6 +10,7 @@ import pytest
 from agentbench.evaluation.targets import prepare_target
 from agentbench.runtime.source import git as acquisition
 from agentbench.runtime.source import prepare_agent_source
+from agentbench.runtime.source.cache import ARCHIVE_FORMAT
 from agentbench.runtime.source.config import git_source_spec
 from agentbench.runtime.source.export import export_archive
 from tests.test_prepared_target import registration
@@ -102,7 +103,7 @@ def test_source_without_submodules_keeps_plain_archive(unit, tmp_path):
     archive, modules = export_archive(spec, tmp_path / 'sources', lambda: None)
     expected = tmp_path / 'expected.zip'
     acquisition.export_source(spec, expected, lambda: None)
-    key = hashlib.sha256(('https://example.com/agent.git\n' + revision).encode()).hexdigest()
+    key = hashlib.sha256(('https://example.com/agent.git\n' + revision + '\n' + ARCHIVE_FORMAT).encode()).hexdigest()
     assert (archive, modules) == ((tmp_path / 'sources' / (key + '.zip')).resolve(), [])
     assert archive.read_bytes() == expected.read_bytes()
     assert not (tmp_path / 'sources/recursive-v1').exists()
@@ -240,7 +241,9 @@ def test_runnable_rules_apply_inside_submodules(unit, tmp_path, monkeypatch, kin
     files = {'value.txt': lambda path: path.write_text('data'),
              'item': link if kind == 'symlink' else pointer}
     parent, leaf, _, revision = pinned_parent(tmp_path, leaf_files=files)
-    _, prepare = prepare_parent(root, tmp_path, monkeypatch, parent, leaf, revision)
+    serve(monkeypatch, {'https://example.com/org/parent.git': parent,
+                        'https://example.com/org/leaf.git': leaf})
+    point(root, 'https://example.com/org/parent.git', revision)
     with pytest.raises(ValueError, match=error):
-        prepare()
-    assert not published(tmp_path / 'prepared')
+        prepare_agent_source(root, cache_dir=tmp_path / 'cache')
+    assert not (root / 'agent').exists()

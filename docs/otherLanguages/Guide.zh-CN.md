@@ -9,7 +9,7 @@
 | 安装在宿主机 | 用途与检查 |
 | --- | --- |
 | Git | 下载仓库和 Agent；`git --version`。 |
-| Python 3.10+、pip、venv | CLI 与 harness；`python3 --version`。 |
+| Python 3.11+、pip、venv | CLI 与 harness；`python3 --version`。 |
 | 已运行且当前用户可访问的 Docker | Docker Agent/正式评测；`docker info` 必须成功。 |
 | Node.js 20.x 至少 20.19，或 22.12+，以及 npm | 构建网页；`node --version`、`npm --version`。无界面运行可不安装。 |
 | 浏览器 | 打开终端输出的完整本地 URL。 |
@@ -33,20 +33,11 @@ python -m pip install --upgrade pip
 python -m pip install -e .
 agentbench --help
 agentbench sdk list
-python -m examples.offline_demo --output results/offline-demo.json
 ```
 
 如果你尚未接入自己的测试 Agent，默认 SDK 列表应出现 KUMA（CLI 中显示为 `kuma`）和 `local`。
 KUMA 是我们为 Benchmark 提供的基线测试 Agent，通过 `kuma` SDK 插件接入；`local` 则是
 用于最低限度离线验证的测试 Agent，通过 `local` SDK 插件提供。
-
-离线示例使用本地 echo Agent 和确定性 Judge，无需 Docker、API key 或模型调用。成功时预期显示
-`Case execution: 1/1 completed | Judge: pass=1`，表示本地测试流程已跑通。
-记录 `OFFLINE_RESULT=` 后的真实路径：程序会给输出文件加时间戳。
-
-如果 demo 提示 `Agent requirement.md is missing`，说明 echo 示例缺少接入文件。
-这是示例问题，不是 API key 错误；请使用包含该示例修复的版本。
-CLI 帮助与 SDK 列表仍可用于不需要凭据的安装检查。
 
 ## 网页构建
 
@@ -67,8 +58,8 @@ cd web
 npm ci
 npm run build
 cd ..
-# 替换为刚才打印的实际文件路径。
-agentbench view results/offline-demo-YYYYMMDD-HHMMSS.json
+# 把 SUITE_ID 替换为运行或评测时打印的实际 Suite。
+agentbench view results/suites/SUITE_ID/events.json
 ```
 
 首次 clone 后需先完成上述网页构建。打开终端输出的 `View:` 完整地址，
@@ -99,10 +90,11 @@ test -f .env || cp .env.example .env
 
 目标 Agent 执行任务需要调用模型，请根据其接入方式填写 `.env`。
 
-**LangGraph Agent**：选择 OpenRouter、DeepSeek 或 GLM，填写所选服务的 API key 和模型名称。
-例如使用 OpenRouter：
+**LangGraph Agent** 默认使用 `ABB_MODEL_PROVIDER=defuze_server`，需要填写 `KUMA_API_KEY`。
+使用 OpenRouter 时，同时填写服务、API key 和模型名称。
 
 ```dotenv
+ABB_MODEL_PROVIDER=openrouter
 OPENROUTER_API_KEY=
 OPENROUTER_MODEL=openai/gpt-4.1-mini
 ```
@@ -114,13 +106,12 @@ OPENROUTER_MODEL=openai/gpt-4.1-mini
 | DeepSeek | `DEEPSEEK_API_KEY` | `DEEPSEEK_MODEL` |
 | GLM | `GLM_API_KEY` | `GLM_MODEL` |
 
-默认按 OpenRouter → DeepSeek → GLM 选择第一个已填写 key 的服务。如果填写了多个服务，
-可用 `ABB_MODEL_PROVIDER=deepseek` 或 `ABB_MODEL_PROVIDER=glm` 指定选择。
+使用 DeepSeek 或 GLM 时，分别设置 `ABB_MODEL_PROVIDER=deepseek` 或 `ABB_MODEL_PROVIDER=glm`。
 若使用 GLM，请确认 `GLM_API_BASE_URL` 与你的账号及所用 API 服务对应。
 需要网页搜索的 Agent 还需填写 `TAVILY_API_KEY`，具体以该 Agent 的配置为准。
 
-**ACP Agent**：未固定 provider 的接入 使用同一套 OpenRouter → DeepSeek → GLM 选择规则，
-无需强制填写 DeepSeek Key。有限制的部署保留独立配置：MiniMax Code 使用 `MINIMAX_API_KEY`；
+**ACP Agent** 未固定 provider 时使用相同的选择规则。
+有限制的部署保留独立配置。MiniMax Code 使用 `MINIMAX_API_KEY`，
 Claude ACP 使用支持 Anthropic Messages 的 `CODEX_*` 配置；Qwen Code 的原生网页搜索
 依赖 DashScope，因此仍需 `DASHSCOPE_API_KEY` 和 `QWEN_*`。Cline 还要求模型存在于其固定版本目录中。
 详见 [模型选择规则（英文）](../Model-Selection.md) 和 [`.env.example`](../../.env.example)。

@@ -6,12 +6,24 @@ import pytest
 
 from agentbench.harness.registry import AgentRegistration, tomllib
 from agentbench.evaluation.targets import prepare_target
-from agentbench.trajectory.metadata import build_metadata, capture_target
 from tests.test_runtime_source import unit, git
 
 
 def registration(root):
     return AgentRegistration('test', root, True, 'ready', 'langgraph', 'test')
+
+
+def test_claurst_pinned_release_keeps_both_architectures(tmp_path):
+    from tests.registered_agents import registrations
+    reg = next(agent for agent in registrations() if agent.agent_id == 'claurst')
+    revision = tomllib.loads((reg.path / 'agent.toml').read_text())['source']['revision']
+    target = prepare_target(reg, revision, cache_dir=tmp_path / 'prepared')
+    target.validate()
+    for name, arch in [('distribution.json', 'x86_64'), ('distribution-arm64.json', 'aarch64')]:
+        release = json.loads((target.registration.path / 'agent' / name).read_text())
+        assert release['commit'] == revision
+        assert release['platform'] == arch + '-unknown-linux-gnu'
+        assert release['url'].endswith(f'/claurst-linux-{arch}.tar.gz')
 
 
 def test_two_commits_have_isolated_sources_and_reuse_verified_cache(unit, tmp_path):
@@ -81,17 +93,3 @@ def test_failed_fetch_is_not_published(unit, tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match='offline'):
         prepare_target(registration(root), first, cache_dir=tmp_path / 'prepared')
     assert not [p for p in (tmp_path / 'prepared').iterdir() if p.is_dir()]
-
-
-def test_trajectory_uses_frozen_target_even_when_default_manifest_changes(unit, tmp_path, monkeypatch):
-    root, first, _ = unit
-    frozen = capture_target(root)
-    (root / 'agent.toml').write_text('source={revision="changed"}')
-    class API:
-        def read(self, name):
-            return {'request/target.json': frozen, 'case.json': {'inputs': [{'payload': 'test'}]}}.get(name)
-    monkeypatch.setattr('agentbench.trajectory.metadata._unit', lambda *a: pytest.fail('No registry lookup'))
-    metadata, warnings = build_metadata(API(), agent_id='test', framework='langgraph',
-                                        first_input={}, actors=[], project_root=tmp_path)
-    assert metadata['system_architecture']['source_revision'] == first
-    assert warnings == []

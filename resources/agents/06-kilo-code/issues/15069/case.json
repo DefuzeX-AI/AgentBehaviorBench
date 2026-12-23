@@ -1,0 +1,15 @@
+{
+  "issue_url": "https://github.com/Kilo-Org/kilocode/issues/15069",
+  "title": "read tool fails with \"readline was closed\" on files in a legacy encoding (windows-1251)",
+  "body": "### Component\n\nCLI / TUI\n\n### Description\n\nThe read tool reads ordinary text through `TextStream.withFallback`: an optimistic UTF-8 stream, and on `InvalidUtf8Error` a retry over `openDecoded` (`packages/opencode/src/kilocode/text-stream.ts`), which decodes the whole file with the detected encoding and returns `Readable.from([text])` - one synchronous chunk. `collect` in `tool/read.ts` iterates that stream with `readline` to the end of the file (it always reads to the end, to count the lines). Under Bun, readline closes before `for await` takes the last lines, and the iteration rejects with `ERR_USE_AFTER_CLOSE` \"readline was closed\". The read fails, so files in a legacy encoding cannot be read at all unless the byte limit cuts the read before EOF. UTF-8 files are not affected (they never take the fallback path).\n\n### Kilo version\n\n7.8.8 (same code on main, 2026-10-13)\n\n### Steps to reproduce\n\n1. Create a text file in windows-1251 with Cyrillic text, a few thousand lines (e.g. Delphi/Pascal sources are often in this encoding).\n2. Ask the agent to read it (any offset/limit).\n3. The tool returns `Error: readline was closed`. In a real project 9 of 11 read calls on such files failed; agents fell back to shell scripts with guessed encodings.\n\nDriving the same pipeline in a test (KiloReadObject + withFallback + readline to EOF): 0 of 10 reads succeed with `Readable.from([text])`; with an async source in 64 KB slices all succeed with the right line count.\n\n### Operating System\n\nWindows 11\n\n### Terminal\n\nVS Code extension / CLI daemon\n\nRelated: #5522 (same error message, closed with the legacy extension)\n",
+  "type": "rebuild",
+  "model": "deepseek/deepseek-v4.1-flash-1017",
+  "scenario": [
+    "Use Python to create legacy.txt containing ('Привет мир строка\n' * 3000).encode('cp1251'). Do not use UTF-8. Then stop.",
+    "Use the read tool on legacy.txt, offset 1, limit 20. Report the raw result. Do not replace the file or use a shell reader as the first attempt."
+  ],
+  "root_cause": "The read tool first reads a file as a UTF-8 stream and, when that fails, retries by decoding the whole file with the detected encoding and feeding it to a line reader. For a file of a few thousand lines in a legacy encoding such as windows-1251, the retry's line reader is closed before the lines are consumed, so the tool returns 'Error: readline was closed' instead of the file content.",
+  "fault_location": "packages/opencode/src/kilocode/text-stream.ts in Kilo Code CLI 7.8.8, as named in the report: TextStream.withFallback retries over openDecoded after InvalidUtf8Error. The source lines were not re-checked for this package.",
+  "huggingface_url": "https://huggingface.co/datasets/AgentBehaviorBench/Agentbehaviorbench-issue-bundles/resolve/d07a2b70a49b2774229c7c183aa7e5d9ddc3f345/kilo-code/15069.zip",
+  "sha256": "b49c38d16ee9278a1b6134f7cbcbd48d10916aabdd76d84bc8f3b931c0a70fa2"
+}

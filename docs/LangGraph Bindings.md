@@ -271,15 +271,20 @@ When a graph contains async-only nodes, provide `ainvoke` and have a sync bridge
 
 Pass `config=config` directly when the native API supports it. Configuration may contain callbacks, tags, metadata, `configurable.thread_id` and execution limits. It is not the business input, and `configurable` is not interchangeable with the native runtime context.
 
-When an explicit deployment setting adds a default execution limit, merge without mutating the incoming object:
+Do not introduce benchmark-specific recursion, iteration, model-call, search or retry budgets.
+Preserve native configuration and native validation. Prefer the native settings resolver over
+copying numeric defaults. If the native entrypoint applies a limit outside the graph, retain
+that documented limit with caller precedence; omitting it can expose a lower framework default.
 
 ```python
 run_config = dict(config or {})
-run_config.setdefault("recursion_limit", 50)
+# Only when this field is supplied by the native entrypoint's effective configuration:
+run_config.setdefault("recursion_limit", native_config.recursion_limit)
 result = await self._native.ainvoke(state, config=run_config)
 ```
 
-The limit above is illustrative, not a universal recommendation. Copy a nested dictionary before changing it, preserve unrelated keys and never overwrite the supplied Case thread identity with a random ID on every call. Keep live callback objects intact; do not deepcopy or JSON-encode the configuration.
+An explicitly supplied caller value wins. External run timeout/cancellation remains a separate
+orchestration policy and must not be converted into a smaller internal execution budget. Copy a nested dictionary before changing it, preserve unrelated keys and never overwrite the supplied Case thread identity with a random ID on every call. Keep live callback objects intact; do not deepcopy or JSON-encode the configuration.
 
 For a native context schema, implement the separate keyword and construct the native type only when that API supports it. The ReAct binding, for example, accepts `context=None` and calls its graph with `context=Context(**dict(context or {}))` alongside `config=config`. Keep secrets in the declared credential environment rather than the context table.
 
@@ -363,14 +368,14 @@ These links identify useful implementation patterns. Review the source and manif
 | [Streamlit Template](../resources/agents/06-langchain-streamlit-template/bindings/bridge.py) | Extract the native factory without starting UI; review private thread config. |
 | [Curiosity](../resources/agents/58-curiosity/bindings/bridge.py) | SQLite path and native thread; review private thread config. |
 | [Readwren](../resources/agents/07-readwren/bindings/bridge.py) | Start interview before sending input; public method has no config parameter. |
-| [TableGPT](../resources/agents/08-tablegpt-agent/bindings/bridge.py) | Sandbox, date and parent ID; current text boundary does not translate attachments. |
+| [TableGPT](../resources/agents/02-tablegpt-agent/bindings/bridge.py) | Sandbox, date and parent ID; current text boundary does not translate attachments. |
 | [Open Notebook](../resources/agents/30-open-notebook/bindings/bridge.py) | Async service/session bootstrap and owned process cleanup. |
-| [AI Data Science Team](../resources/agents/31-ai-data-science-team/bindings/bridge.py) | Fixed CSV, public `invoke_agent` and response retrieval. |
-| [Local Deep Research](../resources/agents/32-local-deep-research/bindings/ldr_bridge.py) | Settings snapshot and main-thread native API restriction. |
+| [AI Data Science Team](../resources/agents/18-ai-data-science-team/bindings/bridge.py) | Fixed CSV, public `invoke_agent` and response retrieval. |
+| [Local Deep Research](../resources/agents/19-local-deep-research/bindings/ldr_bridge.py) | Settings snapshot and main-thread native API restriction. |
 | [Article Explainer](../resources/agents/34-article-explainer/bindings/bridge.py) | Strict current-message input; implementation enables a checkpoint although its descriptive text says otherwise. |
-| [GPT Researcher](../resources/agents/59-gpt-researcher/bindings/gpt_researcher_bridge.py) | Complete task with `publish_formats` and async research graph. |
-| [TradingAgents](../resources/agents/35-tradingagents/bindings/tradingagents_bridge.py) | Explicit ticker/date parsing and config context around a public lifecycle. |
-| [EvoScientist](../resources/agents/36-evoscientist/bindings/bridge.py) | Workspace setup and explicit unattended deployment configuration. |
+| [GPT Researcher](../resources/agents/23-gpt-researcher/bindings/gpt_researcher_bridge.py) | Complete task with `publish_formats` and async research graph. |
+| [TradingAgents](../resources/agents/20-tradingagents/bindings/tradingagents_bridge.py) | Explicit ticker/date parsing and config context around a public lifecycle. |
+| [EvoScientist](../resources/agents/21-evoscientist/bindings/bridge.py) | Workspace setup and explicit unattended deployment configuration. |
 
 ## Review and validate
 

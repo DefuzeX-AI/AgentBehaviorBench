@@ -9,7 +9,7 @@ import tempfile
 from urllib.parse import urljoin
 import zipfile
 
-from .cache import cache_lock, source_archive
+from .cache import ARCHIVE_FORMAT, cache_lock, source_archive
 from .config import git_source_spec
 from . import git as acquisition
 
@@ -136,9 +136,12 @@ def export_archive(spec, directory, check, output_fn=print):
     recursively, into a separate cache.
     """
     directory = Path(directory).resolve()
+    if getattr(spec, 'omit_submodules', False):
+        return source_archive(spec, directory, check, output_fn), []
+    plain_key = hashlib.sha256((spec.repository + '\n' + spec.revision + '\n' + ARCHIVE_FORMAT).encode()).hexdigest()
     key = hashlib.sha256((spec.repository + '\n' + spec.revision).encode()).hexdigest()
     # The legacy producer only publishes archives without any submodules.
-    if (directory / (key + '.zip')).is_file():
+    if (directory / (plain_key + '.zip')).is_file():
         return source_archive(spec, directory, check, output_fn), []
     # Older recursive entries without submodules yield to the regular archive.
     if not _expanded(directory / 'recursive-v1' / (key + '.json')):

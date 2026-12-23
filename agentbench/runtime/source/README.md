@@ -95,9 +95,12 @@ before any submodule is fetched. Trees with submodules use a separate
 `recursive-v1` cache; other archives are unchanged. Submodule URLs must be HTTPS
 without credentials, but any HTTPS host is accepted, including loopback and
 private addresses. Review a source's `.gitmodules` before pinning it.
-Runtime preparation still rejects source symlinks instead of constructing an
-escaping tree, and Git LFS materialization is not supported. Use manually
-supplied, ignored local source for those repositories. Package installation stays in each
+Runtime preparation still rejects source symlinks by default. For repositories
+like Zed, set `copy_file_links = true` under `[source]` to copy direct links to
+regular files in the same archive; copies are hashed and verified on reuse, while
+directory, chained, missing and escaping links are rejected. Git LFS
+materialization is not supported. Use manually supplied, ignored local source for
+those repositories. Package installation stays in each
 Agent's Dockerfile. No Agent container or paid model call is needed for the
 local regression tests:
 

@@ -1,9 +1,5 @@
 # Shared evaluation service
 
-For Issue-level detection from an absolute-path JSON Case collection, see
-[Experiment 1](Experiment1.md). Its `exp1` command reuses this execution service
-and assesses trajectories directly without a Judge report.
-
 `agentbench.evaluation.EvaluationService` owns the application operations used by
 Python and `agentbench api`. The CLI parses arguments and emits JSON; it does not
 implement another executor, Judge protocol, or GT matcher. MCP is not included.
@@ -85,8 +81,8 @@ current package-install inputs are excluded. Nanocoder supplies this recipe and
 launches the compiled native ACP CLI. There is no implicit npm/pip version mapping,
 fallback to latest, or automatic repair of incompatible historical interfaces.
 Other install units fail explicitly until a recipe is supplied. Commit-pinned
-Git submodules are restored recursively at the gitlink commits, as in Experiment
-3 source-only exports; symlink and LFS restrictions still apply.
+Git submodules are restored recursively at the gitlink commits; symlink and LFS
+restrictions still apply.
 
 ```bash
 agentbench api prepare nanocoder --revision 59874391f939bdfe93c273a10d23a7a94009edd1
@@ -103,7 +99,7 @@ agentbench api agent my-agent
 agentbench api execute my-agent --case-file cases.json --results-dir results
 agentbench api result --suite SUITE_DIRECTORY
 agentbench api evidence --suite SUITE_DIRECTORY --run-id RUN_ID
-agentbench api attachment --suite SUITE_DIRECTORY --run-id RUN_ID --path evaluation/inputs/0001/spans.jsonl
+agentbench api attachment --suite SUITE_DIRECTORY --run-id RUN_ID --path evaluation/inputs/0001/framework.jsonl
 agentbench api submit-judge --suite SUITE_DIRECTORY --run-id RUN_ID --report report.json
 agentbench api gt --suite SUITE_DIRECTORY
 ```

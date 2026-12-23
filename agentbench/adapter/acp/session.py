@@ -11,7 +11,8 @@ from agentbench.observe.acp_evidence import terminal_capabilities
 
 
 class ACPSession:
-    def __init__(self, config):
+    def __init__(self, config, *, trace_environment=None):
+        self.trace_environment = trace_environment or {}
         self.config = config
         self.process = self.conn = self.drain_task = None
         self.client = ACPClient(config, self.emit)
@@ -29,8 +30,11 @@ class ACPSession:
     async def start(self):
         from .evidence import load_reader
         self.evidence_reader = load_reader(self.config)
+        command = self.config.command
+        if self.trace_environment.get("ABB_OTEL_PROFILE") == "python-auto":
+            command = ("opentelemetry-instrument", *command)
         self.process = await asyncio.create_subprocess_exec(
-            *self.config.command, cwd=self.config.cwd, env=child_environment(self.config),
+            *command, cwd=self.config.cwd, env=child_environment(self.config, target=self.trace_environment),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE, limit=self.config.max_output_bytes,
             start_new_session=os.name == 'posix')
@@ -52,6 +56,9 @@ class ACPSession:
             await self.conn.authenticate(method_id=self.config.auth_method)
         session = await self.conn.new_session(cwd=self.config.cwd, mcp_servers=[])
         await self.client.bind_session(session.session_id)
+        if self.trace_environment.get("ABB_OTEL_SESSION_FILE"):
+            from pathlib import Path
+            Path(self.trace_environment["ABB_OTEL_SESSION_FILE"]).write_text(str(session.session_id), encoding="utf-8")
         self.info['session'] = plain(session)
         self.emit('session', self.info['session'])
 
@@ -74,14 +81,16 @@ class ACPSession:
         self.busy = True
         self.callbacks = callbacks
         self.client.parts, self.client.output_bytes, self.client.error = [], 0, None
-        started = asyncio.get_running_loop().time()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.config.timeout
         try:
             if self.conn is None:
                 await asyncio.wait_for(self.start(), min(self.config.handshake_timeout, self.config.timeout))
             self.emit('prompt_started', {'session_id': self.client.session_id, 'input': text})
             response = await asyncio.wait_for(self.conn.prompt(
                 session_id=self.client.session_id, prompt=[text_block(text)]),
-                max(0.001, self.config.timeout - (asyncio.get_running_loop().time() - started)))
+                max(0.001, deadline - loop.time()))
+            await self.settle_late_updates(deadline)
             if self.client.error:
                 raise self.client.error
             if self.drain_task.done() and self.drain_task.exception():
@@ -111,6 +120,18 @@ class ACPSession:
         finally:
             self.callbacks = []
             self.busy = False
+
+    async def settle_late_updates(self, deadline, quiet=0.5, limit=5.0):
+        """Keep the current turn open for ACP updates queued behind the prompt response."""
+        loop = asyncio.get_running_loop()
+        answered = loop.time()
+        deadline = min(deadline, answered + limit)
+        while self.client.error is None:
+            quiet_until = max(answered, self.client.last_update) + quiet
+            remaining = min(quiet_until, deadline) - loop.time()
+            if remaining <= 0:
+                return
+            await asyncio.sleep(remaining)
 
     def read_native_evidence(self):
         if self.evidence_reader is None:
@@ -149,7 +170,8 @@ class ACPSession:
             finally:
                 try:
                     try:
-                        await terminate_group(self.process, self.config.cleanup_timeout)
+                        await terminate_group(self.process, self.config.cleanup_timeout,
+                                              flush_descendants=bool(self.trace_environment))
                     finally:
                         await self.client.terminals.close()
                 finally:

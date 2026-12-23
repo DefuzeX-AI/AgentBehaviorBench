@@ -39,6 +39,11 @@ def test_sync_turns_reuse_session_and_do_not_replay_history(adapter):
     adapter.close()
 
 
+def test_late_updates_belong_to_the_prompt_that_triggered_them(adapter):
+    assert adapter.invoke('late-reply').output == 'first second third'
+    assert adapter.invoke('next').output == '2:next'
+
+
 def test_async_inputs_reuse_session_and_support_sync_caller(adapter):
     async def call():
         return await adapter.ainvoke('async')

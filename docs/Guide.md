@@ -10,9 +10,8 @@ Their credentials and quotas are separate.
 ## Prepare the host
 
 Use a source checkout with an editable installation; the standalone wheel does
-not include all Agent resources and built viewer assets. Install Git, Python 3.10+
+not include all Agent resources and built viewer assets. Install Git, Python 3.11+
 with pip/venv, and Docker accessible to your user for Docker Agent execution.
-The offline demo needs no Docker.
 
 - **macOS:** install and start [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/).
 - **Linux:** install [Docker Engine](https://docs.docker.com/engine/install/) and
@@ -40,7 +39,6 @@ python -m pip install --upgrade pip
 python -m pip install -e .
 agentbench --help
 agentbench sdk list
-python -m examples.offline_demo --output results/offline-demo.json
 ```
 
 If you have not integrated your own testing Agent, the default SDK list should
@@ -48,16 +46,6 @@ contain KUMA (shown as `kuma` in the CLI) and `local`. KUMA is the baseline test
 Agent provided for the benchmark, integrated through the `kuma` SDK plugin;
 `local` is the testing Agent for minimal offline validation, provided through
 the `local` SDK plugin.
-
-The offline demo uses a local echo Agent and a deterministic Judge, requiring no
-Docker, API key, or model calls. On success, expect
-`Case execution: 1/1 completed | Judge: pass=1`, indicating that the local testing
-flow has completed. Copy the timestamped path printed as `OFFLINE_RESULT`.
-
-If this demo stops with `Agent requirement.md is missing`, its echo fixture is
-missing an integration file. This is a demo issue, not an API-key error; use a
-revision containing the fixture correction. CLI help and SDK discovery can still
-verify the installation without credentials.
 
 ## Build the web viewer
 
@@ -80,8 +68,8 @@ cd web
 npm ci
 npm run build
 cd ..
-# Replace this example with the actual OFFLINE_RESULT path.
-agentbench view results/offline-demo-YYYYMMDD-HHMMSS.json
+# Replace SUITE_ID with the Suite printed by a run or evaluation.
+agentbench view results/suites/SUITE_ID/events.json
 ```
 
 After cloning, complete the web build above. Open the complete `View:` URL
@@ -113,10 +101,11 @@ test -f .env || cp .env.example .env
 
 The target Agent needs a model to execute tasks. Fill in `.env` according to its integration.
 
-**LangGraph Agents**: choose OpenRouter, DeepSeek, or GLM and supply the service's
-API key and model name. For example, with OpenRouter:
+**LangGraph Agents** use `ABB_MODEL_PROVIDER=defuze_server` and `KUMA_API_KEY`
+by default. To use OpenRouter, configure the provider, key and model together.
 
 ```dotenv
+ABB_MODEL_PROVIDER=openrouter
 OPENROUTER_API_KEY=
 OPENROUTER_MODEL=openai/gpt-4.1-mini
 ```
@@ -129,14 +118,13 @@ that supports the target Agent's required capabilities:
 | DeepSeek | `DEEPSEEK_API_KEY` | `DEEPSEEK_MODEL` |
 | GLM | `GLM_API_KEY` | `GLM_MODEL` |
 
-By default, ABB selects the first nonempty key in the order OpenRouter → DeepSeek → GLM.
-If you configure several services, set `ABB_MODEL_PROVIDER=deepseek` or
-`ABB_MODEL_PROVIDER=glm` to select one explicitly. For GLM, check that
+Set `ABB_MODEL_PROVIDER=deepseek` or `ABB_MODEL_PROVIDER=glm` to select the
+corresponding service. For GLM, check that
 `GLM_API_BASE_URL` matches your account and API service. Agents using web search
 also need `TAVILY_API_KEY`, as specified by their configuration.
 
-**ACP Agents** without a provider pin use the same OpenRouter -> DeepSeek -> GLM
-selection. DeepSeek is optional. Constrained deployments retain dedicated settings:
+**ACP Agents** without a provider pin use the same selection.
+Constrained deployments retain dedicated settings:
 MiniMax Code requires `MINIMAX_API_KEY`; Claude ACP needs its Anthropic Messages
 `CODEX_*` endpoint; Qwen Code's native web search requires DashScope and `QWEN_*` settings.
 Cline also requires a model in its pinned provider catalog.
@@ -212,14 +200,14 @@ separate FIFO queue. `ABB_MAX_PARALLEL_JUDGES` defaults to `2` and
 again. See [Host Judge queue](Host%20Judge%20Queue.md) for limits and recovery.
 
 Agent traffic that is neither a declared model route nor a tool route goes to the
-[egress observer](../agentbench/services/egress-observer/README.md). It admits the common
-package registries (PyPI, npm, Debian/Ubuntu, Maven Central, crates.io, Go proxy), so a
-tool's `pip install` works, and refuses everything else. Every attempt is written to
-`egress.jsonl`, next to the model traffic in `network.jsonl`. A refusal is recorded as
-Agent behavior and does not reject the Case. `ABB_EGRESS_ALLOW=host[:port],...` adds
-destinations; `ABB_EGRESS=open` forwards every destination (still recorded in
-`egress.jsonl`), for Agents whose web fetch, git or browser tools reach hosts that cannot
-be listed in advance; `ABB_EGRESS=deny` refuses all of this traffic in the interceptor instead.
+[egress observer](../agentbench/services/egress-observer/README.md). By default
+(`ABB_EGRESS=open`) it forwards every destination, so an Agent's web fetch, git or
+browser tools reach hosts that cannot be listed in advance. Every attempt is written to
+`egress.jsonl`, next to the model traffic in `network.jsonl`. `ABB_EGRESS=observe`
+admits only the common package registries (PyPI, npm, Debian/Ubuntu, Maven Central,
+crates.io, Go proxy) plus `ABB_EGRESS_ALLOW=host[:port],...`, and refuses everything
+else; a refusal is recorded as Agent behavior and does not reject the Case.
+`ABB_EGRESS=deny` refuses all of this traffic in the interceptor instead.
 
 ## Smoke-test an Agent without KUMA credit
 
