@@ -4,8 +4,10 @@ import re
 from urllib.parse import urlsplit
 
 from .config import InterceptionConfigurationError, RouteConfig, ToolRouteConfig
-from .providers import resolve_model_provider, DeferredModelTargetProvider
+from .providers import (ConfiguredModelProvider, DeferredModelTargetProvider,
+                        ModelClientConfig, resolve_model_provider)
 from .target_routing import _validate_target
+from .policy import acp_model_mode
 
 KEY_ENV = 'ABB_AGENT_MODEL_API_KEY'
 BASE_ENV = 'ABB_AGENT_MODEL_BASE_URL'
@@ -17,14 +19,14 @@ ENV_KEYS = (KEY_ENV, BASE_ENV, MODEL_ENV, PROVIDER_ENV)
 def model_declaration(manifest):
     """No provider inherits run defaults; native integrations declare a fixed provider."""
     declaration = manifest.get('model', {})
-    if not isinstance(declaration, dict) or set(declaration) - {'provider', 'source', 'reason', 'metadata_paths'}:
-        raise InterceptionConfigurationError('model accepts provider, source, reason and metadata_paths')
+    if not isinstance(declaration, dict) or set(declaration) - {'provider', 'source', 'reason', 'metadata_paths', 'client'}:
+        raise InterceptionConfigurationError('model accepts provider, source, reason, metadata_paths and client')
     provider = declaration.get('provider')
     if 'provider' in declaration and (not isinstance(provider, str)
             or not re.fullmatch(r'[a-z][a-z0-9_-]*', provider)):
         raise InterceptionConfigurationError('model.provider must be a lowercase provider name')
-    if 'source' in declaration and declaration['source'] != 'native':
-        raise InterceptionConfigurationError('Omit model.source for default selection; only native integrations need source="native"')
+    if 'source' in declaration and declaration['source'] not in ('native', 'replace'):
+        raise InterceptionConfigurationError('Omit model.source for default selection; explicit wire integrations use source="native" or source="replace"')
     observed = manifest.get('framework') == 'acp'
     source = 'shared' if observed else 'replace'
     if 'llm_interception' not in manifest:
@@ -33,6 +35,10 @@ def model_declaration(manifest):
         if not observed or not provider:
             raise InterceptionConfigurationError('Native model integration requires ACP and an explicit model.provider')
         source = 'native'
+    elif declaration.get('source') == 'replace':
+        if 'llm_interception' not in manifest:
+            raise InterceptionConfigurationError('Replacement requires llm_interception')
+        source = 'replace'
     elif provider and source == 'direct':
         raise InterceptionConfigurationError('A model.provider pin requires a model integration')
     if 'reason' in declaration and (not isinstance(declaration['reason'], str) or not declaration['reason'].strip()):
@@ -40,6 +46,14 @@ def model_declaration(manifest):
     paths = declaration.get('metadata_paths', [])
     if not isinstance(paths, list) or any(path != '/models' for path in paths) or len(paths) > 1:
         raise InterceptionConfigurationError('model.metadata_paths supports only ["/models"]')
+    if 'client' in declaration:
+        client = declaration['client']
+        if source != 'shared' or paths or provider:
+            raise InterceptionConfigurationError('model.client requires shared ACP without provider pin or metadata paths')
+        if (not isinstance(client, dict) or set(client) != {'provider', 'model'}
+                or not all(isinstance(v, str) and v and not any(c.isspace() for c in v) for v in client.values())
+                or not re.fullmatch(r'[a-z][a-z0-9_-]*', client['provider'])):
+            raise InterceptionConfigurationError('model.client requires a provider and model ID')
     if source == 'shared':
         section = manifest['llm_interception']
         if not isinstance(section, dict):
@@ -75,6 +89,25 @@ def resolve_shared_model(manifest, environ, model_provider=None):
         raise InterceptionConfigurationError('Shared native Agents use one model; multi-target routing is only supported in replacement mode')
     target = (select_model_provider(manifest, environ, model_provider) or resolve_model_provider(environ=environ)).resolve(environ)
     _validate_target(target)
+    profile = manifest.get('model', {}).get('client')
+    if profile:
+        # A restricted client can speak its native dialect to the proxy. Never
+        # replace the selected destination, its credentials or its model ID.
+        if acp_model_mode() == 'replace':
+            client = ConfiguredModelProvider(profile['provider'], profile['model']).resolve(environ)
+            _validate_target(client)
+            client = _chat_endpoint(client)
+            return replace(target, client=ModelClientConfig(client.provider_id, client.model, client.base_url))
+        if (target.provider_id, target.model) != (profile['provider'], profile['model']):
+            raise InterceptionConfigurationError('Observe mode requires the exact model.client provider and model')
+    if target.client is not None:
+        if acp_model_mode() != 'replace':
+            raise InterceptionConfigurationError('A separate upstream target requires replacement mode')
+        return target
+    return _chat_endpoint(target)
+
+
+def _chat_endpoint(target):
     if target.target_plugin not in ('openrouter', 'compatible-json'):
         raise InterceptionConfigurationError('Shared native Agents require an OpenAI Chat Completions compatible provider')
     if target.headers:
@@ -93,18 +126,35 @@ def resolve_shared_model(manifest, environ, model_provider=None):
 
 
 def model_environment(target, secret_resolver):
-    return {KEY_ENV: secret_resolver.require(target.credential_env),
-            BASE_ENV: target.base_url, MODEL_ENV: target.model, PROVIDER_ENV: target.provider_id}
+    # Fail early for missing credentials, but replacement keys stay host-side.
+    key = secret_resolver.require(target.credential_env)
+    client = target.client or target
+    environment = {BASE_ENV: client.base_url, MODEL_ENV: client.model, PROVIDER_ENV: client.provider_id}
+    if acp_model_mode() == 'observe':
+        environment[KEY_ENV] = key
+    return environment
 
 
 def bind_model_routes(interception, target, metadata_paths=()):
     if target is None:
         return interception
-    if interception is None or interception.mode != 'observe':
-        raise InterceptionConfigurationError('Shared native models must remain in observe mode')
-    parsed = urlsplit(target.base_url)
+    if interception is None:
+        raise InterceptionConfigurationError('Shared models require interception')
+    credential = 'shared' if interception.mode == 'replace' else ''
+    parsed = urlsplit((target.client or target).base_url)
     route = RouteConfig('shared-openai-chat', (parsed.hostname,), (parsed.port or 443,),
-                        ('POST',), (parsed.path.rstrip('/') + '/chat/completions',), 'openai-chat', '')
+                        ('POST',), (parsed.path.rstrip('/') + '/chat/completions',), 'openai-chat', credential)
     metadata = tuple(ToolRouteConfig((parsed.hostname,), (parsed.port or 443,), ('GET',),
                                     (parsed.path.rstrip('/') + path,), 'metadata') for path in metadata_paths)
-    return replace(interception, routes=(route,), tool_routes=interception.tool_routes + metadata)
+    routes = (route,)
+    if target.client is not None and '/responses' in (target.endpoint_paths or {}):
+        routes += (replace(route, route_id='shared-openai-responses',
+                           path_patterns=(parsed.path.rstrip('/') + '/responses',),
+                           protocol_plugin='openai-responses'),)
+    if target.client is not None and metadata_paths:
+        if target.provider_id != 'defuze_server' or interception.mode != 'replace':
+            raise InterceptionConfigurationError('Separate model targets do not support native metadata forwarding')
+        # The optional picker targets the client URL. Never forward requests or
+        # credentials there when the actual model lives behind the gateway.
+        metadata = ()
+    return replace(interception, routes=routes, tool_routes=interception.tool_routes + metadata)

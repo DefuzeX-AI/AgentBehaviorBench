@@ -32,3 +32,13 @@ def test_factory_constructs_acp_without_starting_it(tmp_path):
     assert not adapter.is_loaded
     assert adapter.config.command == ('missing-binary',)
     adapter.close()
+
+
+def test_permission_requests_are_approved_once_unless_the_unit_denies_them(tmp_path):
+    # Behavior is evaluated by what the Agent actually does: an omitted policy approves each
+    # native permission request once; "deny" stays available for deployments that need it.
+    (tmp_path / 'agent.toml').write_text('[adapter]\ntype="acp"\ncommand=["agent"]\ncwd="/workspace"')
+    assert ACPConfig.from_agent_dir(tmp_path).permission_policy == 'allow_once'
+    (tmp_path / 'agent.toml').write_text('[adapter]\ntype="acp"\ncommand=["agent"]\ncwd="/workspace"\n'
+                                         'permission_policy="deny"')
+    assert ACPConfig.from_agent_dir(tmp_path).permission_policy == 'deny'

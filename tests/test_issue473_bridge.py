@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from acp import text_block
 
-UNIT = Path(__file__).resolve().parents[1] / 'resources/agents/91-pydantic-deepagents'
+UNIT = Path(__file__).resolve().parents[1] / 'resources/agents/41-pydantic-deepagents'
 
 
 def load_bridge():
@@ -72,7 +72,8 @@ def test_run_uses_exact_native_factories_and_context_without_replacing_tools(tmp
         assert text == 'exact input' and reply.stop_reason == 'end_turn'
         assert contexts[0].cwd == str(tmp_path) and contexts[0].model == 'openai-chat:glm-5.3-flash'
         assert options['deps'] is deps[0] and options['workspace'] is workspaces[0][1]
-        assert set(options) == {'deps', 'workspace', 'message_history', 'event_stream_handler'}
+        assert options['conversation_id'] == session
+        assert set(options) == {'deps', 'workspace', 'message_history', 'event_stream_handler', 'conversation_id'}
         updates = [x['update'].model_dump(by_alias=True, exclude_none=True) for x in server.conn.updates]
         assert updates[0]['rawInput'] == {'path': 'actual.txt'}
         assert updates[1]['rawOutput'] == {'content': {'actual': 'source-result'}, 'outcome': 'success'}
@@ -89,6 +90,8 @@ def test_history_continues_within_a_case_but_not_between_sessions(tmp_path):
         await server.prompt([text_block('first')], one)
         await server.prompt([text_block('second')], one)
         await server.prompt([text_block('separate')], two)
+        assert one != two
+        assert [agent.calls[0][1]['conversation_id'] for agent in agents] == [one, one, two]
         assert agents[1].calls[0][1]['message_history'] == [('input', 'first'), ('output', 'native-output')]
         assert agents[2].calls[0][1]['message_history'] == []
     asyncio.run(check())

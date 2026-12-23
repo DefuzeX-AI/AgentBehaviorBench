@@ -110,3 +110,23 @@ def test_worker_publishes_atomic_outputs_even_on_failure(tmp_path, monkeypatch, 
         assert asyncio.run(worker.execute(tmp_path, output)) == 0
     assert mode(output / 'manifest.json') == 0o644
     assert mode(output / 'timing.jsonl') & 0o044 == 0o044
+
+
+@pytest.mark.skipif(not hasattr(__import__('os'), 'getuid'), reason='POSIX ownership check')
+def test_a_file_that_vanishes_during_publication_is_skipped(tmp_path, monkeypatch):
+    # The chat worker's file recorder renames manifest.json.tmp into place while the
+    # turn's output is published; the worker used to die on the vanished temporary.
+    from pathlib import Path
+    output = tmp_path / 'out'
+    (output / 'replay').mkdir(parents=True)
+    (output / 'replay' / 'manifest.json.tmp').write_text('{}')
+    (output / 'replay' / 'events.jsonl').write_text('')
+    original = Path.lstat
+
+    def lstat(self):
+        if self.name == 'manifest.json.tmp':
+            raise FileNotFoundError(self)
+        return original(self)
+
+    monkeypatch.setattr(Path, 'lstat', lstat)
+    share_output(output)

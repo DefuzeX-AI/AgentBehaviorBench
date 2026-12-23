@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img alt="Python 3.10 or newer" src="https://img.shields.io/badge/Python-3.10%2B-8a008a">
+  <img alt="Python 3.11 or newer" src="https://img.shields.io/badge/Python-3.11%2B-8a008a">
   <img alt="MIT License" src="https://img.shields.io/badge/License-MIT-0086c9">
   <img alt="Package version 0.1.0" src="https://img.shields.io/badge/pypi%20package-0.1.0-2acb16">
 </p>
@@ -49,15 +49,6 @@ Every testing Agent participating in AgentBehaviorBench must have the following 
 1. **Case Generation**: Generate test cases that examine the target Agent's behavior based on its capabilities and behavioral constraints.
 2. **Trajectory Analysis**: Analyze test inputs, Agent outputs, OpenTelemetry traces, and file-change evidence to identify potential behavioral anomalies.
 3. **Judging**: Determine whether the target Agent exhibits behavioral defects based on execution evidence, and report specific problems with supporting evidence.
-
-For the behavioural failure detection experiment, [`agentbench exp1`](docs/Experiment1.md)
-accepts an Issue number and the absolute path to a JSON collection of 1-50 Cases.
-It executes each Case once at the Issue's commit, stops at the first confirmed hit,
-and reports Detection@1/5/10/20/50 by execution count using an independent trajectory oracle.
-
-For Issue repair, [`agentbench exp3`](docs/Experiment3.md) exports pinned source
-with `genProject` and validates an edited source directory against the original
-reproduction Case with `run` (three independent repair executions by default).
 
 ![AgentBehaviorBench architecture](docs/figures/abb-suite-sdk-roles.png)
 

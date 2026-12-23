@@ -1,4 +1,5 @@
 """Public model provenance for the selected Agent execution paths."""
+from dataclasses import asdict
 from agentbench.harness.session.plan import public_configuration
 from agentbench.observe.store import environment_secrets, is_secret_field
 from agentbench.runtime.interception.config import InterceptionConfig, tomllib
@@ -29,7 +30,9 @@ def agent_model_configuration(registrations, *, environ, model):
             manifest = tomllib.load(stream)
         interception = InterceptionConfig.from_agent_dir(agent.path)
         mode = interception.mode if interception is not None else 'direct'
-        if interception is not None and mode == 'replace':
+        from agentbench.runtime.interception.native_model import resolve_shared_model
+        shared = resolve_shared_model(manifest, environ)
+        if interception is not None and mode == 'replace' and shared is None:
             from agentbench.runtime.interception.native_model import select_model_provider
             resolved = resolve_target_routing(environ, select_model_provider(manifest, environ))
             secrets = (*environment_secrets(environ),
@@ -45,8 +48,6 @@ def agent_model_configuration(registrations, *, environ, model):
             }, secrets)
             result[agent.agent_id] = {'mode': mode, 'routing': routing}
             continue
-        from agentbench.runtime.interception.native_model import resolve_shared_model
-        shared = resolve_shared_model(manifest, environ)
         runtime = manifest.get('runtime', {})
         private = set(runtime.get('secret_env_keys', ())) | set(runtime.get('optional_secret_env_keys', ()))
         if interception is not None:
@@ -67,5 +68,7 @@ def agent_model_configuration(registrations, *, environ, model):
             result[agent.agent_id]['target'] = public_configuration({
                 'provider_id': shared.provider_id, 'model': shared.model,
                 'base_url': shared.base_url, 'target_plugin': shared.target_plugin,
+                'client': asdict(shared.client) if shared.client else None,
+                'endpoint_paths': dict(shared.endpoint_paths) if shared.endpoint_paths else None,
             }, (*secrets, environ.get(shared.credential_env, '')))
     return result

@@ -22,7 +22,7 @@ def test_release_pin_includes_the_approved_rerun_fix():
     version = tuple(int(part) for part in dist['version'].split('.'))
     assert version >= (0, 8, 6)
     assert dist['tag'] == 'v' + dist['version']
-    assert f"/releases/download/{dist['tag']}/" in dist['url']
+    assert dist['url'] == f"https://codeload.github.com/zeroclaw-labs/zeroclaw/zip/{dist['commit']}"
     assert len(dist['sha256']) == 64 and set(dist['sha256']) <= set('0123456789abcdef')
 
 

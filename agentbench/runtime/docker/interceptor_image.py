@@ -29,6 +29,9 @@ class LocalInterceptorImageProvider:
             context=self.context,
             dockerfile=self.context / "Dockerfile",
             repository="model-interceptor",
+            # Exactly what the Dockerfile copies: tests and documentation
+            # beside it must not produce a new image.
+            fingerprint_paths=(self.context / "pyproject.toml", self.context / "src"),
             deadline=deadline,
             log_directory=log_directory,
         )

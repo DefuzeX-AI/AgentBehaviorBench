@@ -18,10 +18,68 @@ except ModuleNotFoundError:  # pragma: no cover - Python 3.10 compatibility
     import tomli as tomllib  # type: ignore[no-redef]
 
 from agentbench.runtime.contracts import SecretResolver
+from agentbench.harness.otel.config import CaptureConfig, parse_config
 
 
 class ContainerConfigurationError(ValueError):
     """Raised when a Docker agent declaration is invalid."""
+
+
+CPU_BOUNDS = (0.25, 8)
+PIDS_BOUNDS = (64, 4096)
+MEMORY_BOUNDS_MIB = (256, 16 * 1024)
+
+
+@dataclass(frozen=True, slots=True)
+class ResourceLimits:
+    """Container limits an Agent declares in ``[runtime.resources]``.
+
+    CPU, RAM and PID limits default to the shared policy. A single GPU and a
+    read-only per-Agent model cache are opt-in. Capability, privilege and
+    tmpfs controls stay fixed.
+    """
+    cpus: float | None = None
+    memory: str | None = None
+    pids_limit: int | None = None
+    gpus: int = 0
+    model_cache: bool = False
+    offline_runner: bool = False
+
+    @classmethod
+    def from_table(cls, table) -> "ResourceLimits":
+        if table is None:
+            return cls()
+        if not isinstance(table, dict):
+            raise ContainerConfigurationError("Manifest field [runtime.resources] must be a table")
+        unknown = sorted(set(table) - {"cpus", "memory", "pids_limit", "gpus", "model_cache", "offline_runner"})
+        if unknown:
+            raise ContainerConfigurationError("Unknown runtime.resources field: " + ", ".join(unknown))
+        cpus, memory, pids = table.get("cpus"), table.get("memory"), table.get("pids_limit")
+        if cpus is not None and (isinstance(cpus, bool) or not isinstance(cpus, (int, float))
+                                 or not math.isfinite(cpus) or not CPU_BOUNDS[0] <= cpus <= CPU_BOUNDS[1]):
+            raise ContainerConfigurationError(
+                f"runtime.resources.cpus must be a number from {CPU_BOUNDS[0]} to {CPU_BOUNDS[1]}")
+        if pids is not None and (isinstance(pids, bool) or not isinstance(pids, int)
+                                 or not PIDS_BOUNDS[0] <= pids <= PIDS_BOUNDS[1]):
+            raise ContainerConfigurationError(
+                f"runtime.resources.pids_limit must be an integer from {PIDS_BOUNDS[0]} to {PIDS_BOUNDS[1]}")
+        if memory is not None:
+            size = memory[:-1] if isinstance(memory, str) and memory[-1:] in ("m", "g") else ""
+            mebibytes = int(size) * (1024 if memory[-1:] == "g" else 1) if size.isascii() and size.isdigit() else 0
+            if not MEMORY_BOUNDS_MIB[0] <= mebibytes <= MEMORY_BOUNDS_MIB[1]:
+                raise ContainerConfigurationError(
+                    'runtime.resources.memory must be a size such as "512m" or "4g", from 256m to 16g')
+        gpus = table.get("gpus", 0)
+        if type(gpus) is not int or gpus not in (0, 1):
+            raise ContainerConfigurationError("runtime.resources.gpus must be 0 or 1")
+        model_cache = table.get("model_cache", False)
+        if type(model_cache) is not bool:
+            raise ContainerConfigurationError("runtime.resources.model_cache must be a boolean")
+        runner = table.get("offline_runner", False)
+        if type(runner) is not bool:
+            raise ContainerConfigurationError("runtime.resources.offline_runner must be a boolean")
+        return cls(cpus=cpus, memory=memory, pids_limit=pids, gpus=gpus,
+                   model_cache=model_cache, offline_runner=runner)
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +95,9 @@ class AgentContainerConfig:
     model_target: ModelTargetConfig | None = None
     model_metadata_paths: tuple[str, ...] = ()
     replacement_model_provider: ModelTargetProvider | None = None
+
+    otel: CaptureConfig = CaptureConfig()
+    resources: ResourceLimits = ResourceLimits()
 
     @classmethod
     def from_agent_dir(
@@ -78,6 +139,10 @@ class AgentContainerConfig:
         target = resolve_shared_model(manifest, values, model_provider) if resolve_model else None
         if target is not None:
             environment.update(model_environment(target, secret_resolver))
+            from agentbench.runtime.interception.policy import acp_model_mode
+            from agentbench.runtime.interception.providers import StaticModelTargetProvider
+            if acp_model_mode() == 'replace':
+                replacement_provider = StaticModelTargetProvider(target)
 
         timeout = runtime.get("timeout_sec", 60)
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
@@ -85,6 +150,7 @@ class AgentContainerConfig:
 
         return cls(
             agent_root=root,
+            otel=parse_config(manifest),
             agent_id=_required_string(manifest, "agent_id"),
             build_context=context,
             dockerfile=dockerfile,
@@ -95,6 +161,7 @@ class AgentContainerConfig:
             model_target=target,
             model_metadata_paths=metadata_paths,
             replacement_model_provider=replacement_provider,
+            resources=ResourceLimits.from_table(runtime.get("resources")),
         )
 
 
