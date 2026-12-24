@@ -283,13 +283,14 @@ def test_builder_cached_label_must_match_full_fingerprint(tmp_path):
 @pytest.fixture
 def fake_agent_runtime(tmp_path, monkeypatch):
     import agentbench.runtime.docker.runtime as module
+    from agentbench.runtime.agentcontainer.config import ResourceLimits
     control = RunControl()
     services = RuntimeServices(environ={})
     runtime = services.create_docker_runtime(control=control, run_id="artifact-1",
                                              identity={"suite_id": "suite-1", "job_id": "job-1"})
     config = SimpleNamespace(build_context=tmp_path, dockerfile=tmp_path / "Dockerfile",
                              agent_id="test-agent", environment={}, workdir="/app",
-                             argv=["echo", "test"], timeout_sec=3,
+                             argv=["echo", "test"], timeout_sec=3, resources=ResourceLimits(),
                              model_target=None, model_metadata_paths=(), replacement_model_provider=None)
     monkeypatch.setattr(module.AgentContainerConfig, "from_agent_dir", lambda *args, **kwargs: config)
     monkeypatch.setattr(module.InterceptionConfig, "from_agent_dir", lambda *args, **kwargs: None)
@@ -399,3 +400,14 @@ def test_address_pool_capacity_is_distinct_from_daemon_and_build_failure(monkeyp
     with pytest.raises(DockerRuntimeError) as unrelated:
         runtime._run('build', '.')
     assert not isinstance(unrelated.value, DockerNetworkCapacityError)
+
+
+
+def test_suite_close_keeps_images_for_the_next_run(monkeypatch):
+    services = RuntimeServices(environ={})
+    services.build_coordinator.resolve(("docker", "agent:cached"), inspect_cached=lambda: "agent:cached",
+                                       build_once=lambda: pytest.fail("cached image rebuilt"))
+    # Deleting them made every later Suite and chat build the same image again.
+    monkeypatch.setattr(DockerCommandRunner, "run",
+                        lambda self, args, **kwargs: pytest.fail(f"Suite close ran docker {args}"))
+    services.close()

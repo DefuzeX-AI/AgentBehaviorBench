@@ -9,6 +9,10 @@ import zipfile
 
 from .git import export_source
 
+# Bumped when archive contents change for the same commit: v2 disabled core.autocrlf, v3 also sets
+# core.eol=lf, which repositories with `* text=auto` attributes need (git.py).
+ARCHIVE_FORMAT = 'v3'
+
 
 @contextmanager
 def cache_lock(path, check):
@@ -41,7 +45,8 @@ def cache_lock(path, check):
 def source_archive(spec, directory, check, output_fn=lambda text: None):
     directory = Path(directory).resolve()
     directory.mkdir(parents=True, exist_ok=True)
-    key = hashlib.sha256((spec.repository + '\n' + spec.revision).encode()).hexdigest()
+    # The format tag retires archives written before core.autocrlf was disabled (git.py).
+    key = hashlib.sha256((spec.repository + '\n' + spec.revision + '\n' + ARCHIVE_FORMAT).encode()).hexdigest()
     target = directory / (key + '.zip')
     with cache_lock(directory / (key + '.lock'), check):
         if target.is_file():

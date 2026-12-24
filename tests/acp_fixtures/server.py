@@ -47,6 +47,14 @@ for line in sys.stdin:
     elif method == 'session/prompt':
         turn += 1
         text = params['prompt'][0]['text']
+        if text == 'late-reply':
+            notify('first')
+            send({'id': ident, 'result': {'stopReason': 'end_turn'}})
+            time.sleep(0.3)
+            notify(' second')
+            time.sleep(0.3)
+            notify(' third')
+            continue
         if text == 'terminal-reference':
             term = call('terminal/create', command=sys.executable,
                         args=['-c', "import sys; print('SQL syntax error'); sys.exit(7)"])['terminalId']

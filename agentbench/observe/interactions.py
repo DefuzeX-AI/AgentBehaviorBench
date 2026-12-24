@@ -11,7 +11,9 @@ import threading
 from collections import Counter, OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
-from .tool_links import link_tools
+from .input_artifacts import read_input_artifacts, request_paths, standalone_output
+from .tool_links import SCOPE_KEYS, link_tools
+from .artifact_paths import SESSION_OUTPUT
 from .native_links import link_native_calls
 
 _CACHE = OrderedDict()
@@ -52,19 +54,22 @@ def _files(root):
     names = {'network.jsonl', 'evaluation/sdk.jsonl', 'evaluation/case.json',
              'evaluation/judge/report.json', 'evaluation/manifest.json',
              'evaluation/workspace-artifacts.json', 'evaluation/workspace.json'}
-    for pattern in ('evaluation/inputs/[0-9][0-9][0-9][0-9]', 'invocation-*/output'):
+    for pattern in ('steps/[0-9][0-9][0-9][0-9]', 'evaluation/inputs/[0-9][0-9][0-9][0-9]', 'invocation-*/output'):
         for folder in root.glob(pattern):
+            names.update(request_paths(folder.relative_to(root).as_posix()))
             for name in ('framework.jsonl', 'input.json', 'mapped-input.json', 'request.json',
                          'result.json', 'submission.json', 'file-evidence.json'):
                 names.add((folder / name).relative_to(root).as_posix())
-    for path in (root / 'evaluation/workspace-files').glob('*.json'):
-        names.add(path.relative_to(root).as_posix())
+    names.add(SESSION_OUTPUT + '/framework.jsonl')
+    for path in list((root / 'workspace-files').glob('*.json')) + list((root / 'evaluation/workspace-files').glob('*.json')):
+        names.add('evaluation/workspace-files/' + path.name)
+    from .artifact_paths import artifact_file
     files = []
     for name in sorted(names):
         candidate = root / name
         try:
-            file = candidate.resolve(strict=True)
-            if not file.is_relative_to(root) or candidate.is_symlink() or not file.is_file():
+            file = artifact_file(root, name)
+            if candidate.is_symlink() or not file.is_file():
                 continue
             stat = file.stat()
             files.append((name, stat.st_size, stat.st_mtime_ns))
@@ -74,10 +79,8 @@ def _files(root):
 
 
 def _read(root, name):
-    path = (root / name).resolve(strict=True)
-    if not path.is_relative_to(root):
-        raise ValueError('Artifact outside run')
-    return path
+    from .artifact_paths import artifact_file
+    return artifact_file(root, name)
 
 
 def _contains_tool(value):
@@ -136,16 +139,35 @@ class InteractionIndex:
                 except ValueError:
                     self.warnings.append(f'{name}: contains incomplete or invalid JSON')
 
-        for name, item in self.artifacts.items():
-            if name.endswith('/input.json'):
-                folder = name.rsplit('/', 1)[0]
-                inp = item['value']
-                self.contexts[folder] = {'folder': folder,
-                    'input_id': inp.get('input_id') if isinstance(inp, dict) else None,
-                    'case_id': inp.get('case_id') if isinstance(inp, dict) else None,
-                    **{key: self.artifacts.get(folder + '/' + filename, {}).get('value') for key, filename in {
-                        'input': 'input.json', 'mapped': 'mapped-input.json', 'invocation': 'request.json',
-                        'result': 'result.json', 'submission': 'submission.json'}.items()}}
+        folders = {name.rsplit('/', 1)[0] for name in self.artifacts if name.endswith('/input.json')}
+        for name in self.artifacts:
+            path = Path(name)
+            folder = (path.parent.parent / 'output').as_posix()
+            if path.name == 'request.json' and path.parent.name == 'input' and standalone_output(folder):
+                folders.add(folder)
+        def read_artifact(name):
+            return self.artifacts.get(name, {}).get('value')
+        for folder in sorted(folders):
+            inp, invocation = read_input_artifacts(folder, read_artifact)
+            if inp is None:
+                continue
+            context = self.contexts[folder] = {'folder': folder,
+                'input_id': inp.get('input_id'), 'case_id': inp.get('case_id'),
+                'input': inp, 'invocation': invocation,
+                **{key: read_artifact(folder + '/' + filename) for key, filename in {
+                    'mapped': 'mapped-input.json', 'result': 'result.json', 'submission': 'submission.json'}.items()}}
+            observed = invocation.get('observation_context') or {}
+            # In a standalone request, run_id identifies this invocation (the
+            # envelope's session_id identifies the enclosing observe run).
+            if standalone_output(folder) and invocation.get('schema') == 'abb.invocation.v1':
+                context['invocation_id'] = invocation.get('run_id')
+            context['identity_conflicts'] = []
+            for key in SCOPE_KEYS:
+                values = {v for v in (context.get(key), observed.get(key)) if v}
+                if len(values) > 1:
+                    context['identity_conflicts'].append(key)
+                elif values:
+                    context[key] = next(iter(values))
         spans = {}
         artifact_events = {}
         for record in records:
@@ -162,6 +184,8 @@ class InteractionIndex:
                 key = 'network:' + str(data['call_id'])
             elif record['file'].endswith('framework.jsonl') and data.get('span_id') and event != 'native_event':
                 key = 'span:' + record['file'] + ':' + str(data['span_id'])
+                if record['file'] == SESSION_OUTPUT + '/framework.jsonl':
+                    key = json.dumps([key, data.get('invocation_id')])
             else:
                 key = f"event:{record['file']}:{record['line']}"
             identifier = _id(key)
@@ -210,6 +234,8 @@ class InteractionIndex:
                               and (not case_id or c['case_id'] == case_id)]
                 if len(candidates) == 1:
                     context = candidates[0]; folder = context['folder']; evidence = 'record_input_id'
+                    if request.get('input_scope') == 'isolated_single_input_case':
+                        evidence = 'isolated_single_input_case'
             started = (req or first)['raw'].get('timestamp')
             ended = res['raw'].get('timestamp') if res else None
             duration = response.get('latency_ms')
@@ -221,6 +247,18 @@ class InteractionIndex:
             status = 'failed' if failed else 'complete' if res else 'recorded' if not req else 'pending'
             if complete == 'legacy_address_only':
                 status = 'unknown'
+            identity = {}
+            conflicts = list((context or {}).get('identity_conflicts', []))
+            for key in SCOPE_KEYS:
+                recorded, scoped = request.get(key), (context or {}).get(key)
+                if recorded and scoped and recorded != scoped:
+                    conflicts.append(key)
+                identity[key] = recorded or scoped
+            if context is None and request.get('input_scope') == 'isolated_single_input_case':
+                # A declared scope is only confirmed once its invocation exists.
+                identity['input_id'] = None
+            if conflicts:
+                self.warnings.append(f'{identifier}: conflicting recorded identity: {", ".join(conflicts)}')
             self.rows.append({'id': identifier, 'kind': kind, 'tags': tags, 'title': title,
                 'timestamp': started, 'time_basis': 'recorded', 'ended': ended, 'duration_ms': duration,
                 'status': status, 'record_count': len(group), 'chunk_count': events.count('llm_chunk'),
@@ -232,13 +270,14 @@ class InteractionIndex:
                 'call_id': request.get('call_id'), 'framework_span_id': span_id or request.get('span_id'),
                 'parent_span_id': request.get('parent_span_id'), 'invocation_id': request.get('invocation_id'),
                 'native_session_id': request.get('native_session_id'),
-                'tool_call_id': request.get('tool_call_id'), 'purpose': request.get('native_purpose') or request.get('purpose', 'unknown'),
+                'tool_call_id': request.get('tool_call_id') or response.get('tool_call_id'), 'purpose': request.get('native_purpose') or request.get('purpose', 'unknown'),
                 'purpose_evidence': request.get('purpose_evidence'),
                 'required': request.get('required'),
                 'optional_operation': kind == 'http' and request.get('required') is False,
                 'artifact_directory': folder if context else None,
                 'destination': request.get('host'), '_context': folder if context else None,
-                '_request': req or (first if not res else None), '_response': res, '_callbacks': related})
+                '_request': req or (first if not res else None), '_response': res, '_callbacks': related,
+                **identity, 'identity_conflicts': conflicts})
 
         link_tools(self.rows, self.contexts)
         link_native_calls(self.rows, self.contexts)
@@ -248,7 +287,8 @@ class InteractionIndex:
                 'case_identified': sum(bool(r.get('case_id')) for r in rows),
                 'session_identified': sum(bool(r.get('native_session_id')) for r in rows),
                 'optional_failures': sum(r.get('optional_operation', False) and r['status'] == 'failed' for r in rows),
-                'input_identified': sum(bool(r.get('input_id')) for r in rows),
+                'input_identified': sum(bool(r.get('_context') or r.get('input_id'))
+                                        and not r.get('identity_conflicts') for r in rows),
                 'framework_linked': sum(bool(r['_callbacks']) for r in rows),
                 'emitted_tool_links': sum(link['status'] == 'exact' for r in rows for link in r.get('tool_relations', []))}
         chats = [r for r in self.rows if r['kind'] == 'chat']
@@ -371,19 +411,26 @@ class InteractionIndex:
                 'warnings': self.warnings, 'correlation': self.correlation}
 
 
-def interactions(directory, query):
+def load_index(directory):
+    """The cached index for one attempt directory; rebuilt when its files change."""
     root = Path(directory).resolve(strict=True)
     files = _files(root)
     signature = tuple(files)
     with _LOCK:
         cached = _CACHE.get(str(root))
-        if cached is None or cached[0] != signature:
-            cached = (signature, InteractionIndex(root, files))
-            _CACHE[str(root)] = cached
+    if cached is None or cached[0] != signature:
+        # Build outside the lock: one slow attempt must not stall every other viewer request.
+        cached = (signature, InteractionIndex(root, files))
+    with _LOCK:
+        _CACHE[str(root)] = cached
         _CACHE.move_to_end(str(root))
         while len(_CACHE) > 4:
             _CACHE.popitem(last=False)
-    return cached[1].query(query)
+    return cached[1]
+
+
+def interactions(directory, query):
+    return load_index(directory).query(query)
 
 
 if __name__ == '__main__':

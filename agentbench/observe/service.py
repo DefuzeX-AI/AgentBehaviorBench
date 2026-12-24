@@ -21,6 +21,11 @@ def observe(agent, value, *, output: Path, environ, timeout=None):
     directory = output.resolve() / run_id
     directory.mkdir(parents=True, mode=0o700)
     print(f"Run: {run_id}\nArtifacts: {directory}", flush=True)
+    if (agent.path / "agent.toml").is_file():
+        from agentbench.trajectory.metadata import capture_target
+        request = directory / "request"
+        request.mkdir()
+        atomic_json(request / "target.json", capture_target(agent.path))
     store = TraceStore(directory / "network.jsonl", run_id, source="interceptor")
     runtime = DockerRuntime(environ=environ, trace_sink=store, artifact_root=directory,
                             timeout_sec=timeout, run_id=run_id)
@@ -43,7 +48,16 @@ def observe(agent, value, *, output: Path, environ, timeout=None):
         try:
             adapter.close()
         finally:
+            from agentbench.harness.otel.evidence import publish_capture
+            spools = list(directory.glob("invocation-*/output/otel"))
+            if len(spools) == 1:
+                try:
+                    publish_capture(spools[0], directory / "otel")
+                except (OSError, ValueError) as exc:
+                    result["agent_otel_error"] = type(exc).__name__
             result["trace_summary"] = summarize(directory)
+            from agentbench.trajectory.atif import attempt
+            result["atif"] = attempt.write(directory, run=result, environ=environ)
             if result["status"] == "succeeded" and (
                 result["trace_summary"].get("framework:span_error", 0)
                 or result["trace_summary"].get("framework:tool_incomplete", 0)

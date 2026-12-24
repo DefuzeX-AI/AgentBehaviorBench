@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from agentbench.runtime.agentcontainer.config import ResourceLimits
 from agentbench.runtime.contracts.execution import DockerCleanupError, RunControl
 from agentbench.runtime.docker.network_pool import NetworkPool
 from agentbench.runtime.docker.runtime import DockerRuntimeError
@@ -19,7 +20,7 @@ def suite(tmp_path, monkeypatch):
     services = RuntimeServices(environ={})
     config = SimpleNamespace(build_context=tmp_path, dockerfile=tmp_path / "Dockerfile",
                              agent_id="test-agent", environment={}, workdir="/app",
-                             argv=["echo", "test"], timeout_sec=3,
+                             argv=["echo", "test"], timeout_sec=3, resources=ResourceLimits(),
                              model_target=None, model_metadata_paths=(), replacement_model_provider=None)
     monkeypatch.setattr(module.AgentContainerConfig, "from_agent_dir", lambda *args, **kwargs: config)
     monkeypatch.setattr(module.InterceptionConfig, "from_agent_dir", lambda *args, **kwargs: None)
@@ -41,6 +42,7 @@ def suite(tmp_path, monkeypatch):
     def run_case():
         runtime = services.create_docker_runtime(control=RunControl(), run_id="artifact-1",
                                                  identity={"suite_id": "suite-1", "job_id": "job-1"})
+        runtime.cleanup_retry_seconds = 0
         runtime._images = SimpleNamespace(build=lambda **kwargs: "image:cached")
         runtime._commands = SimpleNamespace(run=command)
         runtime.start(SimpleNamespace(path=tmp_path))
