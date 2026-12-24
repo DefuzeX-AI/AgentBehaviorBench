@@ -35,7 +35,7 @@
 - GitHub 账号
 - Git
 - 可以访问 DefuzeX、GitHub、PyPI、Docker Hub 和模型服务 API 的网络环境
-- Python 3.10 或更高版本
+- Python 3.11 或更高版本
 - Docker
 - 一个模型服务 API Key （deepseek glm 或者open router）
 - 一个可用于注册 DefuzeX 的邮箱
@@ -68,7 +68,7 @@
 
 ### Windows：PowerShell
 
-先安装 Git 和 Python 3.10+，确认 PowerShell 中可以运行 `git --version` 和 `python --version`。然后执行：
+先安装 Git 和 Python 3.11+，确认 PowerShell 中可以运行 `git --version` 和 `python --version`。然后执行：
 
 ```powershell
 git clone https://github.com/DefuzeX-AI/AgentBehaviorBench.git
@@ -98,7 +98,7 @@ Docker Agent 的认证和评测还需要启动 [Docker Desktop for Windows](http
 
 ### macOS：Terminal（zsh/bash）
 
-先安装 Git 和 Python 3.10+，确认 `git --version` 和 `python3 --version` 可用。然后执行：
+先安装 Git 和 Python 3.11+，确认 `git --version` 和 `python3 --version` 可用。然后执行：
 
 ```bash
 git clone https://github.com/DefuzeX-AI/AgentBehaviorBench.git
@@ -116,7 +116,7 @@ Docker Agent 的认证和评测还需要启动 [Docker Desktop for Mac](https://
 
 ### Linux：Terminal（bash/zsh）
 
-先安装 Git 和 Python 3.10+，并确认 Python 提供 `pip` 和 `venv`。如果创建虚拟环境时报缺少 `venv` 或 `ensurepip`，先通过发行版的软件包管理器安装与当前 Python 版本匹配的 venv 支持包，再重试。
+先安装 Git 和 Python 3.11+，并确认 Python 提供 `pip` 和 `venv`。如果创建虚拟环境时报缺少 `venv` 或 `ensurepip`，先通过发行版的软件包管理器安装与当前 Python 版本匹配的 venv 支持包，再重试。
 
 ```bash
 git clone https://github.com/DefuzeX-AI/AgentBehaviorBench.git
@@ -142,12 +142,9 @@ python -m agentbench --help
 python -m agentbench sdk list
 kuma --help
 python -c "from kuma import KumaClient; from kuma.evidence.runtime_contract import derive_casegen_evidence_capabilities; print('KUMA dependencies OK')"
-python -m examples.offline_demo --output results/offline-demo.json
 ```
 
 第一条命令应显示本次使用的 `.venv` 里的 Python 路径。`sdk list` 应列出 `kuma` 和 `local`，但仅列出插件名称不能证明 KUMA 依赖已安装，因此还要完成 KUMA 导入检查。
-
-离线示例无需 Docker、模型服务或 KUMA API Key。预期显示 `Case execution: 1/1 completed | Judge: pass=1` 和 `exit_code=0`。保存 `OFFLINE_RESULT=` 后打印的实际结果路径；文件名会自动添加时间戳。这个示例只验证本地运行流程，后面仍需验证账号、模型和 Docker Agent。
 
 开始 Docker Agent 的认证或评测前，在同一终端执行 `docker info`，确认 Docker 已启动且当前用户可访问。
 
@@ -162,7 +159,7 @@ npm run build
 cd ..
 ```
 
-然后运行 `python -m agentbench view <OFFLINE_RESULT 实际路径>`，打开终端输出的完整 `View:` 地址，并保持命令运行。只使用命令行时可以跳过网页构建，在支持该选项的运行命令中使用 `--no-view`。
+之后运行 `python -m agentbench view results/suites/SUITE_ID/events.json`（把 SUITE_ID 换成运行或评测时打印的实际 Suite），打开终端输出的完整 `View:` 地址，并保持命令运行。只使用命令行时可以跳过网页构建，在支持该选项的运行命令中使用 `--no-view`。
 
 ## 第 1 步：注册 DefuzeX 账号
 
@@ -218,12 +215,6 @@ kuma quickstart
 ```bash
 python -m agentbench --help
 python -m agentbench sdk list
-```
-
-如果仓库提供 Offline Demo，可以运行：
-
-```bash
-python -m examples.offline_demo --output results/offline-demo.json
 ```
 
 ### 配置模型服务

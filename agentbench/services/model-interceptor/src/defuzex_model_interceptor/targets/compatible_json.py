@@ -15,6 +15,10 @@ class CompatibleJSONTarget:
     def __init__(self, wires: Mapping[str, Callable[[], WireStrategy]]):
         self.wires = wires
 
+    def _prepare_payload(self, payload: dict, *, route: Route, target: Target) -> None:
+        """Apply target options before serialization and evidence capture."""
+        payload["model"] = target.model
+
     def prepare_request(
         self,
         request: object,
@@ -42,7 +46,7 @@ class CompatibleJSONTarget:
         except (ValueError, KeyError, TypeError) as exc:
             raise TargetRoutingError(str(exc)) from exc
         source_model = wire.source_model
-        payload["model"] = target.model
+        self._prepare_payload(payload, route=route, target=target)
         # Explicit deployment option for Chat APIs supporting thinking.type.
         # Retain source_payload for audit and leave other protocols untouched.
         if target.chat_thinking is not None and wire.endpoint == "/chat/completions":

@@ -275,11 +275,14 @@ def test_registered_units_omit_redundant_model_defaults():
     # declare nothing but metadata_paths.
     metadata_only = {
         'hermes-agent', 'coddy', 'octomind', 'qwenpaw', 'sudocode', 'whip',
-        'portable-hermes-agent'}
+        'portable-hermes-agent', 'oasis', 'home-generative-agent', 'atom'}
     # Units with a fixed provider pin, and the provider each one names.
     provider_pins = {
         'minimax-code': 'minimax', 'claude-agent-acp': 'codex',
-        'qwen-code': 'dashscope', 'openharness': 'deepseek', 'whale': 'deepseek'}
+        'qwen-code': 'dashscope', 'openharness': 'deepseek',
+        'openagents': 'openrouter'}
+    assert declarations.pop('whale')['client'] == {'provider': 'deepseek', 'model': 'deepseek-v4-pro'}
+    assert declarations.pop('gemini-cli')['source'] == 'replace'
     assert set(declarations) == metadata_only | set(provider_pins)
     assert {name: config['provider'] for name, config in declarations.items() if 'provider' in config} == provider_pins
     for name in metadata_only:
@@ -289,9 +292,10 @@ def test_registered_units_omit_redundant_model_defaults():
 
 def test_chat_thinking_changes_replacement_provenance_and_rejects_old_resume(root):
     (root/'agent.toml').write_text(REPLACEMENT_MANIFEST)
-    agents, before = provenance(root, ENV)
+    env = {**ENV, 'ABB_MODEL_PROVIDER': 'openrouter'}
+    agents, before = provenance(root, env)
     plan = build_plan('thinking', agents, configuration=before)
-    _, after = provenance(root, {**ENV, 'ABB_CHAT_THINKING': 'disabled'})
+    _, after = provenance(root, {**env, 'ABB_CHAT_THINKING': 'disabled'})
     assert after['agent_models']['shared']['routing']['targets']['default']['chat_thinking'] == 'disabled'
     with pytest.raises(SuiteProvenanceError):
         validate_provenance(plan, agents, after)
@@ -299,4 +303,11 @@ def test_chat_thinking_changes_replacement_provenance_and_rejects_old_resume(roo
 
 def test_chat_thinking_cannot_be_silently_ignored_by_native_launcher(root):
     with pytest.raises(ValueError, match='only supported in replacement mode'):
-        provenance(root, {**ENV, 'ABB_CHAT_THINKING': 'disabled'})
+        provenance(root, {**ENV, 'ABB_MODEL_PROVIDER': 'openrouter', 'ABB_CHAT_THINKING': 'disabled'})
+
+
+@pytest.fixture(autouse=True)
+def observe_policy(monkeypatch):
+    """Retain coverage of the original, selectable observe execution path."""
+    from agentbench.runtime.interception import policy
+    monkeypatch.setattr(policy, 'ACP_MODEL_MODE', 'observe')

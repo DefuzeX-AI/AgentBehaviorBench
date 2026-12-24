@@ -1,0 +1,14 @@
+--- a/packages/core/src/llm/llm-service.ts
++++ b/packages/core/src/llm/llm-service.ts
+@@ -171,7 +171,11 @@
+     topP?: number;
+     topK?: number;
+   }) {
++    const captureContent = process.env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT === 'true';
+     return {
++      experimental_telemetry: process.env.ABB_OTEL_PROFILE === 'node-auto'
++        ? { isEnabled: true, recordInputs: captureContent, recordOutputs: captureContent }
++        : undefined,
+       maxOutputTokens: options.maxTokens ?? this.config.maxTokens ?? 4096,
+       temperature: options.temperature ?? this.config.temperature ?? 0.7,
+       topP: options.topP ?? this.config.topP,

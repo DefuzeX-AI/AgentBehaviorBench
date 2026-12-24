@@ -35,3 +35,39 @@ class ReplayCapture:
                 self.recorder.finish()
             except Exception as exc:
                 self._failure(exc)
+
+
+class FolderRecordings:
+    """Record several folders, each into its own archive, from the moment each exists.
+
+    A chat records the Agent's working directory and the added-files folder;
+    the latter is often created only when the first file is added.
+    """
+
+    def __init__(self, folders, output, *, secrets=()):
+        self.pending = [(Path(output) / archive, Path(folder)) for archive, folder in folders]
+        self.active = []  # (destination, ReplayCapture)
+        self.secrets = secrets
+
+    def start_pending(self):
+        for item in list(self.pending):
+            destination, folder = item
+            try:
+                present = folder.is_dir()
+            except OSError:
+                present = False
+            if present:
+                self.pending.remove(item)
+                self.active.append((destination, ReplayCapture(folder, destination, secrets=self.secrets)))
+
+    def checkpoint(self, reason, input_id):
+        self.start_pending()
+        for _, capture in self.active:
+            capture.checkpoint(reason, input_id)
+
+    def finish(self):
+        for _, capture in self.active:
+            capture.finish()
+
+    def directories(self):
+        return [destination for destination, _ in self.active]

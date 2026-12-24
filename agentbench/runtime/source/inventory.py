@@ -2,6 +2,7 @@
 from pathlib import Path, PurePosixPath
 import hashlib
 import posixpath
+import shutil
 import stat
 import zipfile
 
@@ -15,7 +16,7 @@ def safe_path(target, name):
     return path
 
 
-def extract_source(archive_path, target, check, *, allow_symlinks=False):
+def extract_source(archive_path, target, check, *, allow_symlinks=False, copy_file_links=False):
     target.mkdir()
     inventory = {}
     links = {}
@@ -25,7 +26,7 @@ def extract_source(archive_path, target, check, *, allow_symlinks=False):
             path = safe_path(target, entry.filename)
             mode = entry.external_attr >> 16
             if stat.S_ISLNK(mode):
-                if not allow_symlinks:
+                if not (allow_symlinks or copy_file_links):
                     raise ValueError('Source symlinks are not supported')
                 text = archive.read(entry).decode('utf-8')
                 if (not text or PurePosixPath(text).is_absolute() or '\\' in text
@@ -52,6 +53,21 @@ def extract_source(archive_path, target, check, *, allow_symlinks=False):
             if mode & 0o111:
                 path.chmod(path.stat().st_mode | 0o111)
             inventory[entry.filename] = digest.hexdigest()
+    if copy_file_links and links:
+        # Only direct references to regular files in this verified archive.
+        originals = set(inventory)
+        for name, text in links.items():
+            check()
+            relative = posixpath.normpath(posixpath.join(posixpath.dirname(name), text))
+            if relative not in originals:
+                raise ValueError('Expected an in-tree regular file for source link: ' + name)
+            path = safe_path(target, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.exists():
+                raise ValueError('Duplicate source link: ' + name)
+            shutil.copy(safe_path(target, relative), path)
+            inventory[name] = inventory[relative]
+        return inventory
     pending, completed = set(), set()
     def create_link(name):
         check()

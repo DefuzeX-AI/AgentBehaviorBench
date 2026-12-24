@@ -27,7 +27,12 @@ def json_value(value):
     if isinstance(value, (list, tuple)):
         return [json_value(v) for v in value]
     if hasattr(value, "model_dump"):
-        return json_value(value.model_dump())
+        # Nested fields can be annotated BaseMessage while holding AIMessage.
+        # Serialize the actual values, then apply the normal redaction pipeline.
+        import inspect
+        dump = value.model_dump
+        options = {"serialize_as_any": True} if "serialize_as_any" in inspect.signature(dump).parameters else {}
+        return json_value(dump(**options))
     return {"type": type(value).__name__, "value": str(value)}
 
 
@@ -142,6 +147,18 @@ def summarize(directory: Path):
     counts = {}
     for path in sorted(directory.rglob("*.jsonl")):
         if path.is_symlink():
+            continue
+        if path.parent.name == "raw" and path.parent.parent.name == "otel":
+            continue  # The raw export archive and its index are not event logs.
+        if path.parent.parent == directory and path.parent.name in ("replay", "replay-added"):
+            continue  # Recorded file versions (agentbench.observe.replay.ARCHIVES), not event logs.
+        if path.parent.name == "otel" and path.name == "spans.jsonl":
+            # Single-invocation transport spools and the published Case artifact
+            # contain the same spans. Count the published copy only.
+            if path.parent.parent == directory:
+                with path.open(encoding="utf-8") as stream:
+                    counts["agent_otel:span"] = sum(1 for line in stream if line.strip() and
+                                                    json.loads(line).get("origin") in ("agent_native", "auto_instrumented"))
             continue
         for line in path.read_text(encoding="utf-8").split("\n"):
             if not line:

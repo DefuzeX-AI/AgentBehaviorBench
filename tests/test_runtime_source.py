@@ -60,6 +60,31 @@ def prepare(root, tmp_path):
     prepare_agent_source(root, cache_dir=tmp_path/'cache')
 
 
+def test_opt_in_license_links_are_regular_verified_copies(unit, tmp_path):
+    root, first, fetched = unit
+    upstream = tmp_path / 'upstream'
+    (upstream / 'LICENSE').write_text('terms')
+    (upstream / 'crates/example').mkdir(parents=True)
+    (upstream / 'crates/example/LICENSE').symlink_to('../../LICENSE')
+    git(upstream, 'add', '.')
+    git(upstream, 'commit', '-qm', 'crate license link')
+    revision = git(upstream, 'rev-parse', 'HEAD')
+    manifest = root / 'agent.toml'
+    manifest.write_text(manifest.read_text().replace(first, revision))
+    with pytest.raises(ValueError, match='symlinks are not supported'):
+        prepare(root, tmp_path)
+    manifest.write_text(manifest.read_text().replace('[source]', '[source]\ncopy_file_links = true'))
+    prepare(root, tmp_path)
+    copy = root / 'agent/crates/example/LICENSE'
+    assert not copy.is_symlink() and copy.read_text() == 'terms'
+    copy.unlink()
+    prepare(root, tmp_path)
+    assert copy.read_text() == 'terms' and fetched == [revision]
+    copy.write_text('changed')
+    with pytest.raises(ValueError, match='modified'):
+        prepare(root, tmp_path)
+
+
 def test_restore_pinned_version_then_repair_missing_file_without_refetch(unit, tmp_path):
     root, revision, fetched = unit
     manifest = (root/'agent.toml').read_bytes()
@@ -352,11 +377,7 @@ def test_git_install_inputs_are_applied_when_added_after_source_restore(unit, tm
 
 
 @pytest.mark.parametrize('unit_name', [
-    '02-ai-hedge-fund-crypto', '03-labscript-ai', '04-multi-agent-cad',
-    '05-autoresearch-agents', '06-langchain-streamlit-template', '58-curiosity',
-    '07-readwren', '08-tablegpt-agent', '30-open-notebook',
-    '31-ai-data-science-team', '32-local-deep-research', '34-article-explainer',
-    '35-tradingagents',
+    '02-tablegpt-agent', '18-ai-data-science-team', '19-local-deep-research', '20-tradingagents',
 ])
 def test_registered_abb_descriptor_loads_after_clean_source_preparation(unit_name, tmp_path, monkeypatch):
     import shutil
@@ -414,3 +435,73 @@ def test_every_method_rejects_empty_install(unit, tmp_path, method):
     (root/'install').mkdir()
     with pytest.raises(ValueError, match='empty'):
         prepare(root, tmp_path)
+
+
+def test_restored_source_keeps_lf_line_endings_with_windows_autocrlf(unit, tmp_path, monkeypatch):
+    # Git for Windows defaults to core.autocrlf=true; `git archive --format=zip` then wrote CRLF,
+    # and a restored shell script failed in the Linux image build ("set: pipefail: invalid option").
+    monkeypatch.setenv('GIT_CONFIG_COUNT', '1')
+    monkeypatch.setenv('GIT_CONFIG_KEY_0', 'core.autocrlf')
+    monkeypatch.setenv('GIT_CONFIG_VALUE_0', 'true')
+    root, _, _ = unit
+    prepare(root, tmp_path)
+    assert (root / 'agent/app.py').read_bytes() == b'version = 1\n'
+
+
+def test_text_attributes_do_not_turn_restored_files_into_crlf(tmp_path, monkeypatch):
+    # A repository with `* text=auto` is converted by core.eol (native = CRLF on Windows)
+    # even when core.autocrlf is false.
+    monkeypatch.setenv('GIT_CONFIG_COUNT', '2')
+    monkeypatch.setenv('GIT_CONFIG_KEY_0', 'core.autocrlf')
+    monkeypatch.setenv('GIT_CONFIG_VALUE_0', 'false')
+    monkeypatch.setenv('GIT_CONFIG_KEY_1', 'core.eol')
+    monkeypatch.setenv('GIT_CONFIG_VALUE_1', 'crlf')
+    upstream = tmp_path / 'upstream'; upstream.mkdir()
+    git(upstream, 'init', '-q')
+    git(upstream, 'config', 'user.email', 'test@example.com')
+    git(upstream, 'config', 'user.name', 'Test')
+    (upstream / '.gitattributes').write_bytes(b'* text=auto\n')
+    (upstream / 'build.sh').write_bytes(b'set -euo pipefail\necho ok\n')
+    git(upstream, 'add', '.')
+    git(upstream, 'commit', '-qm', 'first')
+    revision = git(upstream, 'rev-parse', 'HEAD')
+    archive = tmp_path / 'source.zip'
+    original = acquisition.run_git
+
+    def local_fetch(directory, args, check):
+        if args[0] == 'fetch':
+            args = ['-c', 'protocol.file.allow=always', *args[:-2], str(upstream), args[-1]]
+        return original(directory, args, check)
+
+    monkeypatch.setattr(acquisition, 'run_git', local_fetch)
+    acquisition.export_source(SimpleNamespace(repository='https://example.com/a.git', revision=revision,
+                                              omit_submodules=False),
+                              archive, lambda: None)
+    with zipfile.ZipFile(archive) as content:
+        assert content.read('build.sh') == b'set -euo pipefail\necho ok\n'
+
+
+def test_a_briefly_locked_extracted_tree_is_renamed_after_retrying(tmp_path, monkeypatch):
+    # Windows can hold a just-written file (antivirus scan); renaming its folder then
+    # raised WinError 5 and the whole restore failed.
+    from agentbench.runtime.source import preparation
+    source, target = tmp_path / 'staged', tmp_path / 'agent'
+    source.mkdir()
+    calls = []
+    original = Path.rename
+
+    def rename(self, destination):
+        calls.append(destination)
+        if len(calls) < 3:
+            raise PermissionError(5, 'Access is denied')
+        return original(self, destination)
+
+    monkeypatch.setattr(preparation.os, 'name', 'nt')
+    monkeypatch.setattr(Path, 'rename', rename)
+    preparation._rename_when_released(source, target, lambda: None, delay=0)
+    assert target.is_dir() and len(calls) == 3
+    source.mkdir()
+    calls.clear()
+    monkeypatch.setattr(Path, 'rename', lambda self, destination: (_ for _ in ()).throw(PermissionError(5, 'denied')))
+    with pytest.raises(PermissionError):
+        preparation._rename_when_released(source, tmp_path / 'other', lambda: None, attempts=2, delay=0)

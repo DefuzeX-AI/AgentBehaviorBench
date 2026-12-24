@@ -16,7 +16,9 @@ strategy_group:
 Users request local reports, data processing and file operations. Text requests
 must supply the task data or describe files already created in the current
 session. The assistant can use bash, ls, read_file, glob, grep, write_file and
-str_replace. Bundled data-analysis and podcast-generation scripts are available.
+str_replace. Besides /mnt/user-data, its sandbox mounts /opt/agent/home
+read-write; interactive chats place user-added files there, and Cases supply
+no files in it. Bundled data-analysis and podcast-generation scripts are available.
 Web search, web fetch and image search remain configured upstream tools;
 network availability must be established by actual calls. No successful web
 operation is claimed by this profile.

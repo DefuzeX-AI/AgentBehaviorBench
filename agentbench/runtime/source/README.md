@@ -89,8 +89,11 @@ are not reusable; no fallback to the latest branch is allowed. Cache ZIP CRCs
 and commit metadata are checked on reuse; a corrupt archive reports its path
 for removal and retry.
 
-Version one rejects Git submodules and source symlinks instead of constructing
-an incomplete or escaping tree. Git LFS materialization is not supported.
+Runtime preparation rejects Git submodules and source symlinks by default.
+For repositories like Zed, set `copy_file_links = true` under `[source]` to
+copy direct links to regular files in the same archive. Copies are hashed and
+verified on reuse. Directory, chained, missing and escaping links are rejected.
+Git LFS materialization is not supported.
 Use manually supplied, ignored local source for these repositories. Package installation stays in each
 Agent's Dockerfile. No Agent container or paid model call is needed for the
 local regression tests:

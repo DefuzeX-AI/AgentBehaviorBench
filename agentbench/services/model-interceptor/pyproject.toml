@@ -7,7 +7,7 @@ name = "defuzex-model-interceptor"
 version = "0.1.0"
 description = "Transparent model traffic interceptor for DefuzeX AgentBench."
 requires-python = ">=3.11"
-dependencies = ["mitmproxy==12.2.3", "google-ai-generativelanguage==0.12.0", "tiktoken==0.14.0"]
+dependencies = ["mitmproxy==12.2.3", "brotli>=1.2.0,<2", "google-ai-generativelanguage==0.12.0", "tiktoken==0.14.0"]
 
 [project.scripts]
 defuzex-model-interceptor = "defuzex_model_interceptor.entrypoint:main"
@@ -27,6 +27,7 @@ google-api-key = "model.google.auth:GOOGLE_API_KEY_AUTH"
 [project.entry-points."defuzex.model_interceptor.targets"]
 openrouter = "defuzex_model_interceptor.registry:create_openrouter_target"
 compatible-json = "defuzex_model_interceptor.registry:create_compatible_json_target"
+defuze_server = "defuzex_model_interceptor.registry:create_defuze_server_target"
 
 [tool.setuptools.packages.find]
 where = ["src"]

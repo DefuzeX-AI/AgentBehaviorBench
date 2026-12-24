@@ -78,6 +78,17 @@ def link_archive(path, links, files=None):
             archive.writestr(name, text)
 
 
+@pytest.mark.parametrize('links', [
+    {'escape': '../outside'}, {'escape': '/outside'}, {'dir': 'real'},
+    {'missing': 'absent'}, {'a': 'real/file', 'b': 'a'}, {'a': 'b', 'b': 'a'},
+])
+def test_runtime_file_copies_require_direct_in_tree_targets(tmp_path, links):
+    archive = tmp_path / 'links.zip'
+    link_archive(archive, links, {'real/file': 'data'})
+    with pytest.raises(ValueError):
+        extract_source(archive, tmp_path / 'out', lambda: None, copy_file_links=True)
+
+
 def test_export_preserves_file_directory_and_broken_links(tmp_path):
     archive = tmp_path / 'links.zip'
     links = {'docs/license': '../LICENSE', 'alias': 'directory', 'directory': 'real',
