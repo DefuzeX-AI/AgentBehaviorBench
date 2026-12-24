@@ -43,15 +43,14 @@ class ExampleRun(Run):
 
 
 class FakeAgent:
-    def __init__(self, *, result_status='succeeded', telemetry='complete'):
-        self.result_status, self.telemetry = result_status, telemetry
+    def __init__(self, *, result_status='succeeded'):
+        self.result_status = result_status
         self.requests = []
         self.closed = False
 
-    async def invoke(self, envelope, output, evidence):
+    async def invoke(self, envelope, output):
         self.requests.append(envelope)
-        (output / 'otel-status.json').write_text(json.dumps({'status': self.telemetry}))
-        (output / 'spans.jsonl').write_text('')
+        (output / 'framework.jsonl').write_text(json.dumps({'event': 'execution_start'}) + '\n')
         return {'run_id': envelope['run_id'], 'status': self.result_status,
                 'output': envelope['input'], 'error': 'native failure' if self.result_status != 'succeeded' else None}
 
@@ -180,7 +179,7 @@ def test_sdk_cleanup_failure_is_retained_without_hiding_judge_error(tmp_path, mo
     monkeypatch.setattr(worker, 'load_factory', lambda ref: failing_close)
     with pytest.raises(RuntimeError, match='original Judge error' if judge_fails else 'SDK close failed'):
         runner.run_case(unit, case)
-    error = json.loads((runner.directory / 'evaluation/error.json').read_bytes())
+    error = json.loads((runner.directory / 'error.json').read_bytes())
     if judge_fails:
         assert error['sdk_cleanup_error'] == 'SDK close failed'
     assert all(process.closed for process in processes)
@@ -227,7 +226,7 @@ def test_partial_generation_keeps_published_case_and_does_not_retry_failed_reque
         runner.prepare_cases(unit)
     assert published.read_bytes() == original
     assert factory.generated == [0]
-    error = json.loads((runner.directory / 'evaluation/error.json').read_bytes())
+    error = json.loads((runner.directory / 'error.json').read_bytes())
     assert 'reconcile' in error['error']
 
 
@@ -261,7 +260,7 @@ def test_judge_error_preserves_steps_and_closes_sdk_and_agent(tmp_path, monkeypa
     monkeypatch.setattr(worker, 'load_factory', lambda ref: unavailable)
     with pytest.raises(RuntimeError, match='failed'):
         runner.run_case(unit, case)
-    error = json.loads((runner.directory / 'evaluation/error.json').read_bytes())
+    error = json.loads((runner.directory / 'error.json').read_bytes())
     assert error['phase'] == 'judge' and all(step['submitted'] for step in error['steps'])
     assert factory.runs[-1].judged == 1 and factory.runs[-1].closed
     assert agent.closed and all(p.closed for p in processes)
@@ -296,15 +295,6 @@ def test_agent_failure_is_preserved_and_not_a_passing_case(tmp_path, monkeypatch
     assert all(row['error'] == 'native failure' for row in factory.runs[-1].history)
 
 
-def test_incomplete_evidence_prevents_submission_and_closes_session(tmp_path, monkeypatch, factory, unit):
-    agent = FakeAgent(telemetry='incomplete')
-    runner, processes = make_runner(tmp_path, unit, monkeypatch, agent=agent)
-    with pytest.raises(RuntimeError, match='failed'):
-        runner.run_case(unit, runner.prepare_cases(unit)[0])
-    assert factory.runs[-1].history == () and factory.runs[-1].judged == 0
-    assert agent.closed and all(p.closed for p in processes)
-
-
 def test_max_steps_rejects_extra_input_without_execution(tmp_path, monkeypatch, factory, unit):
     agent = FakeAgent()
     runner, _ = make_runner(tmp_path, unit, monkeypatch, agent=agent, max_steps=1)
@@ -327,9 +317,9 @@ def test_loading_case_cannot_regenerate_a_different_case(tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize('artifact,change', [
-    ('inputs/0001/submission.json', lambda d: d.update(input_id='another')),
-    ('inputs/0001/request.json', lambda d: d.update(input='different input')),
-    ('inputs/0001/result.json', lambda d: d.update(run_id='wrong invocation')),
+    ('steps/0001/submission.json', lambda d: d.update(input_id='another')),
+    ('steps/0001/request.json', lambda d: d.update(input='different input')),
+    ('steps/0001/result.json', lambda d: d.update(run_id='wrong invocation')),
     ('case.json', lambda d: d['case'].update(case_id='different Case')),
     ('manifest.json', lambda d: d.update(case_id='different Case')),
 ])
@@ -337,18 +327,12 @@ def test_host_rejects_mismatched_saved_evidence(tmp_path, monkeypatch, factory, 
     runner, _ = make_runner(tmp_path, unit, monkeypatch)
     case = runner.prepare_cases(unit)[0]
     runner.run_case(unit, case)
-    path = runner.directory / 'evaluation' / artifact
+    path = runner.directory / artifact
     value = json.loads(path.read_bytes())
     change(value)
     path.write_text(json.dumps(value))
     with pytest.raises(ValueError, match='mismatch'):
         runner._read_result(runner.directory, unit, case, json.loads(case.artifact_path.read_bytes()))
-
-
-def test_no_isolation_fails_before_factory_import(tmp_path, monkeypatch):
-    monkeypatch.setattr(worker, 'load_factory', lambda ref: pytest.fail('SDK imported before isolation check'))
-    assert asyncio.run(worker.execute(tmp_path, tmp_path / 'out', {'mode': 'execute'})) == 1
-    assert 'isolated' in (tmp_path / 'out/error.json').read_text()
 
 
 @pytest.mark.skipif(not os.getenv('ABB_DEFAULT_SDK_IMAGE'), reason='Opt-in local image; no network or credentials')
@@ -369,8 +353,6 @@ def test_default_sdk_real_containers(tmp_path, monkeypatch):
         'from pathlib import Path\nclass Echo:\n'
         ' def __init__(self): self.turns = 0\n'
         ' def invoke(self, value, config=None):\n'
-        '  assert not Path("/run/abb-sdk-storage").exists()\n'
-        '  assert not Path("/run/abb-output/case.json").exists()\n'
         '  self.turns += 1\n  return f"{value}:{self.turns}"\ngraph = Echo()\n')
     (root / 'agent/langgraph.json').write_text('{"graphs":{"echo":"main.py:graph"}}')
     (root / 'agent.toml').write_text(
@@ -402,8 +384,8 @@ def test_default_sdk_real_containers(tmp_path, monkeypatch):
         assert [step.payload for step in result.steps] == ['first', 'first:1']
         assert [step.invocation.output for step in result.steps] == ['first:1', 'first:1:2']
         assert cases[0].artifact_path.is_file()
-        assert json.loads((runner.directory / 'evaluation/session.json').read_bytes())['invocations'] == 2
-        assert json.loads((runner.directory / 'evaluation/session.json').read_bytes())['closed'] is True
+        assert json.loads((runner.directory / 'session.json').read_bytes())['invocations'] == 2
+        assert json.loads((runner.directory / 'session.json').read_bytes())['closed'] is True
         assert json.loads((runner.directory / 'run.json').read_bytes())['cleanup_status'] == 'succeeded'
         print('Default SDK acceptance:', runner.directory)
     finally:

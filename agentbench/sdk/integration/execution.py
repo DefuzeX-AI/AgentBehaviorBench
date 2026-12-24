@@ -2,10 +2,12 @@
 
 SDK formats remain opaque settings and private files. SDKRunnerContext supplies
 cancellation, runtime services and ArtifactStore; this module owns the workspace,
-isolated processes, evidence validation and cleanup.
+the single container shared by the SDK worker and the Agent, evidence validation
+and cleanup.
 """
 from collections.abc import Mapping
 import json
+import os
 from pathlib import Path, PurePosixPath
 import shutil
 import tempfile
@@ -15,13 +17,21 @@ from agentbench.observe.store import TraceStore, json_value, redact
 from agentbench.runtime.contracts.execution import Deadline, DockerCleanupError, RunCancelled, RunControl, RuntimeLimits
 from agentbench.runtime.docker import DockerRuntime
 from agentbench.runtime.docker.execution_policy import ControllerExecutionPolicy
-from agentbench.runtime.docker.worker_build import _ignore
+from agentbench.runtime.docker.worker_build import source_build_ignore as _ignore
 from agentbench.runtime.interception import TraceEvent
 from agentbench.runtime.agentcontainer.config import tomllib
 from agentbench.sdk.contracts import SDKRunnerContext
 from agentbench.sdk.common.artifacts import Artifacts
 from agentbench.sdk.common.output_permissions import prepare_output
 from agentbench.sdk.common.workspace import workspace_policy, prepare_workspace, workspace_digest
+
+
+def _host_copy_path(path):
+    """Use Windows extended paths for deeply nested SDK source copies."""
+    path = Path(path).resolve()
+    if os.name == 'nt' and not str(path).startswith('\\\\?\\'):
+        return Path('\\\\?\\' + str(path))
+    return path
 
 
 def _private_path(root, relative):
@@ -43,8 +53,8 @@ def run_evaluation(agent, *, context: SDKRunnerContext, output, stage_agent,
                    generation_indices=None, expected_environment_sha256=None,
                    require_workspace_identity=False,
                    safe_case_replay=False, validate_failed_execution=None,
-                   collect_artifacts=None, excluded_agent_environment=(),
-                   repository_target='/opt/abb-sdk-repo'):
+                   collect_artifacts=None,
+                   repository_target='/opt/abb-sdk-repo', model_input_id=None):
     """Run an SDK worker using the host facilities supplied to its runner.
 
     ``stage_agent`` is an image-staging context manager, usually a partial of
@@ -81,14 +91,13 @@ def run_evaluation(agent, *, context: SDKRunnerContext, output, stage_agent,
     directory = allocate_run(output, artifact_store, agent.agent_id, identity,
                              (generation_indices or ()) if not execute_agent else None)
     Path(directory).mkdir(parents=True, mode=0o700, exist_ok=True)
-    from agentbench.sdk.integration.context import ResponseLimits
-    response_limits = ResponseLimits.from_environ(environ)
     files = Artifacts(directory, environ=environ)
-    with timing_session(directory / 'timing.jsonl', source='host', name='Evaluation',
+    (directory / 'logs').mkdir(exist_ok=True)
+    with timing_session(directory / 'logs/host-timing.jsonl', source='host', name='Evaluation',
                         identity={**identity, 'agent_id': agent.agent_id}) as timing_root:
         inputs = directory / 'request'; Path(inputs).mkdir()
         files.save('request/evaluation.json', settings)
-        destination = prepare_output(directory / 'evaluation')
+        destination = prepare_output(directory)
         identity = {**identity,
                     'agent_id': agent.agent_id, 'artifact_run_id': directory.name,
                     'phase': 'execute' if execute_agent else 'generate'}
@@ -102,8 +111,6 @@ def run_evaluation(agent, *, context: SDKRunnerContext, output, stage_agent,
                   'safe_case_replay': safe_case_replay is True}
         files.save('run.json', status)
         session = None
-        agent_process = None
-        agent_checkpoint = None
         workspace_temp = None
         primary_error = None
         try:
@@ -111,6 +118,8 @@ def run_evaluation(agent, *, context: SDKRunnerContext, output, stage_agent,
                 on_artifacts_ready(directory)
             control.check()
 
+            from agentbench.trajectory.metadata import capture_target
+            files.save('request/target.json', capture_target(agent.path))
             with stage_agent(agent, control=control, deadline=preparation) as descriptor:
                 # Keep the tracked source/workspace separate from private SDK storage.
                 # Only the trusted controller mounts the ledger.
@@ -126,7 +135,7 @@ def run_evaluation(agent, *, context: SDKRunnerContext, output, stage_agent,
                     shutil.copystat(Path(source), Path(target))
                     return target
                 with span('Prepare Case workspace', kind='preparation'):
-                    policy = workspace_policy(tomllib.loads((descriptor.path / 'agent.toml').read_text()))
+                    policy = workspace_policy(tomllib.loads((descriptor.path / 'agent.toml').read_text(encoding='utf-8')))
                     target = policy.path or repository_target
                     ledger_root = directory / 'sdk-repo'
                     Path(ledger_root).mkdir()
@@ -137,9 +146,9 @@ def run_evaluation(agent, *, context: SDKRunnerContext, output, stage_agent,
                         Path(repository).chmod(0o777)
                         for item in Path(repository).rglob('*'):
                             item.chmod(0o777 if item.is_dir() else (item.stat().st_mode & 0o111) | 0o666)
-                        files.save('evaluation/workspace.json', contract)
+                        files.save('workspace.json', contract)
                         settings_path = directory / 'request/evaluation.json'
-                        settings = json.loads(Path(settings_path).read_text())
+                        settings = json.loads(Path(settings_path).read_text(encoding='utf-8'))
                         settings['workspace'] = contract
                         files.save('request/evaluation.json', settings)
                         if require_workspace_identity or expected_environment_sha256 is not None:
@@ -148,7 +157,8 @@ def run_evaluation(agent, *, context: SDKRunnerContext, output, stage_agent,
                             if expected_environment_sha256 != workspace_digest(contract):
                                 raise ValueError('Saved Case workspace differs; no Agent steps were executed')
                     else:
-                        shutil.copytree(Path(descriptor.path / 'agent'), Path(repository), ignore=_ignore,
+                        shutil.copytree(_host_copy_path(descriptor.path / 'agent'),
+                                        _host_copy_path(repository), ignore=_ignore,
                                         copy_function=checked_copy)
                     for relative in private_directories:
                         path = _private_path(ledger_root, relative)
@@ -158,10 +168,19 @@ def run_evaluation(agent, *, context: SDKRunnerContext, output, stage_agent,
                         path = _private_path(ledger_root, relative)
                         Path(path.parent).mkdir(parents=True, mode=0o700, exist_ok=True)
                         checked_copy(source, path)
-                store = TraceStore(directory / 'network.jsonl', directory.name,
+                store = TraceStore(directory / 'logs/network.jsonl', directory.name,
                                    source='interceptor', context=identity, environ=environ)
                 class Sink:
+                    def __init__(self, input_id=None):
+                        self.input_id = input_id
+
                     def emit(self, event):
+                        if (self.input_id is not None and event.event.startswith('llm_')
+                                and not event.data.get('input_id')):
+                            event = TraceEvent(event.event, {
+                                **event.data, 'input_id': self.input_id,
+                                'input_scope': 'isolated_single_input_case',
+                            })
                         # Preserve full evidence before handing a bounded summary to UI.
                         store.emit(event)
                         if trace_sink is not None:
@@ -173,9 +192,7 @@ def run_evaluation(agent, *, context: SDKRunnerContext, output, stage_agent,
                     replay_directory = directory / 'replay'
                     Path(replay_directory).mkdir(mode=0o777)
                     Path(replay_directory).chmod(0o777)
-                from agentbench.sdk.integration.context import ExecutionChannel
-                channel = ExecutionChannel.create(directory / 'channel') if execute_agent else None
-                settings = json.loads(Path(directory / 'request/evaluation.json').read_text())
+                settings = json.loads(Path(directory / 'request/evaluation.json').read_text(encoding='utf-8'))
                 publications = ()
                 if artifact_store is not None and not execute_agent:
                     indices = generation_indices or ()
@@ -183,13 +200,12 @@ def run_evaluation(agent, *, context: SDKRunnerContext, output, stage_agent,
                                          for index in indices)
                     settings['case_publications'] = {str(index): f'/run/abb-published/{index}'
                                                      for index, _ in publications}
-                settings.update(private_storage='/run/abb-sdk-storage',
-                                isolated_agent=channel is not None, agent_timeout=timeout)
-                settings['agent_response_limits'] = {
-                    'max_bytes': response_limits.max_bytes, 'max_files': response_limits.max_files}
+                settings.update(private_storage='/run/abb-sdk-storage')
                 files.save('request/evaluation.json', settings)
                 runtime_options = dict(
-                    environ=environ, policy=ControllerExecutionPolicy(ledger_root, repository=repository, target=target, writable=bool(policy.path), replay=replay_directory, channel=channel, publications=publications), trace_sink=Sink(),
+                    environ=environ, policy=ControllerExecutionPolicy(ledger_root, repository=repository, target=target, writable=bool(policy.path), replay=replay_directory, publications=publications),
+                    # The Agent runs in this container, so its model traffic carries the input scope.
+                    trace_sink=Sink(model_input_id if execute_agent else None),
                     trace_max_bytes=trace_max_bytes, control=control, identity=identity,
                     timeout_sec=timeout,
                     run_id=directory.name, artifact_root=directory,
@@ -199,28 +215,6 @@ def run_evaluation(agent, *, context: SDKRunnerContext, output, stage_agent,
                 else:
                     runtime = DockerRuntime(build_coordinator=build_coordinator, **runtime_options)
                 control.check()
-                if channel is not None:
-                    from agentbench.runtime.docker.execution_policy import AgentExecutionPolicy
-                    public_inputs = directory / 'agent-request'
-                    Path(public_inputs).mkdir()
-                    agent_outputs = directory / 'agent-output'
-                    Path(agent_outputs).mkdir(mode=0o700)
-                    options = dict(runtime_options)
-                    options['policy'] = AgentExecutionPolicy(repository, target, bool(policy.path), channel, agent_outputs)
-                    options['artifact_root'] = directory / 'agent-runtime'
-                    Path(options['artifact_root']).mkdir()
-                    options['run_id'] = directory.name + '-agent'
-                    agent_runtime = (runtime_services.create_docker_runtime(**options)
-                                     if runtime_services is not None else
-                                     DockerRuntime(build_coordinator=build_coordinator, **options))
-                    agent_process = agent_runtime.start(
-                        descriptor, invocation=(public_inputs, agent_outputs),
-                        argv=('python', '-m', 'agentbench.runtime.agentcontainer.channel'),
-                        exclude_environment=tuple(tomllib.loads((descriptor.path / 'agent.toml').read_text())
-                                                  .get('runtime', {}).get('worker_env_keys', ())) +
-                                            tuple(excluded_agent_environment),
-                        preparation_deadline=preparation)
-                    agent_checkpoint = agent_process.trace_checkpoint()
 
                 # Start the container process, then wait for its generation/execution mode.
                 session = runtime.start(descriptor,
@@ -239,8 +233,6 @@ def run_evaluation(agent, *, context: SDKRunnerContext, output, stage_agent,
                         status['host_trace_validation'] = 'failed'
                         with span('Validate network evidence', kind='evidence'):
                             session.validate_trace(checkpoint)
-                            if agent_process is not None:
-                                agent_process.validate_trace(agent_checkpoint)
                         status['host_trace_validation'] = 'succeeded'
                 status['status'] = 'succeeded' if code == 0 else 'failed'
         except BaseException as exc:
@@ -253,41 +245,75 @@ def run_evaluation(agent, *, context: SDKRunnerContext, output, stage_agent,
             raise
         finally:
             try:
-                errors = []
-                for active, label in ((session, 'controller'), (agent_process, 'agent')):
-                    if active is None:
-                        continue
+                if session is not None:
                     try:
-                        with span('Cleanup ' + label + ' container', kind='cleanup'):
-                            active.close()
+                        with span('Cleanup container', kind='cleanup'):
+                            session.close()
                     except BaseException as exc:
-                        errors.append(exc)
+                        status.update(status='failed', cleanup_status='failed',
+                                      cleanup_error_type=type(exc).__name__, cleanup_error=str(exc))
+                        raise
                     finally:
-                        files.save('diagnostics.json' if label == 'controller' else 'agent-diagnostics.json',
-                                   {'stdout': active.stdout, 'stderr': active.stderr, **identity})
-                if errors:
-                    exc = errors[0]
-                    status.update(status='failed', cleanup_status='failed',
-                                  cleanup_error_type=type(exc).__name__, cleanup_error=str(exc))
-                    raise exc
+                        files.save('diagnostics.json',
+                                   {'stdout': session.stdout, 'stderr': session.stderr, **identity})
                 if status['cleanup_status'] != 'failed':
-                    status['cleanup_status'] = 'succeeded' if session or agent_process else 'not_started'
+                    status['cleanup_status'] = 'succeeded' if session else 'not_started'
             finally:
-                status['artifacts'] = (collect_artifacts(directory, status, environ=environ)
-                                       if collect_artifacts is not None else {'directory': str(directory)})
-                if primary_error is not None:
-                    primary_error.artifacts = status['artifacts']
-                manifest = destination / 'manifest.json'
-                if Path(manifest).is_file() and not Path(manifest).is_symlink():
+                if execute_agent:
+                    # The container is closed and traces validated: derive the ATIF
+                    # trajectory now, before SDK diagnostics read the package.
+                    # Agent-native OTel was written directly to otel/ by the worker.
+                    from agentbench.trajectory.atif import attempt
+                    status['atif'] = attempt.write(directory, run=status, environ=environ)
+                try:
+                    status['artifacts'] = (collect_artifacts(directory, status, environ=environ)
+                                           if collect_artifacts is not None else {'directory': str(directory)})
+                    if primary_error is not None:
+                        primary_error.artifacts = status['artifacts']
+                    manifest = destination / 'manifest.json'
+                    if Path(manifest).is_file() and not Path(manifest).is_symlink():
+                        try:
+                            status['sdk_run_id'] = json.loads(Path(manifest).read_text(encoding='utf-8')).get('run_id')
+                        except (OSError, ValueError, AttributeError):
+                            pass  # Preserve the original container/validation outcome.
+                finally:
                     try:
-                        status['sdk_run_id'] = json.loads(Path(manifest).read_text()).get('run_id')
-                    except (OSError, ValueError, AttributeError):
-                        pass  # Preserve the original container/validation outcome.
-                files.save('run.json', status)
-                if workspace_temp is not None:
-                    workspace_temp.cleanup()
+                        if status['cleanup_status'] in ('succeeded', 'not_started'):
+                            cleanup_source(directory)
+                            status['source_cleanup_status'] = 'succeeded'
+                        else:
+                            status['source_cleanup_status'] = 'retained'
+                    except (OSError, ValueError) as exc:
+                        status.update(status='failed', source_cleanup_status='failed',
+                                      source_cleanup_error_type=type(exc).__name__,
+                                      source_cleanup_error=str(exc))
+                        if primary_error is None:
+                            raise
+                    finally:
+                        files.save('run.json', status)
+                        if workspace_temp is not None:
+                            workspace_temp.cleanup()
         timing_root.status = status['status']
         return directory
+
+
+def cleanup_source(directory):
+    """Retire the read-only runtime copy, preserving SDK recovery and evidence."""
+    _remove_run_directories(directory, ('sdk-source',))
+
+
+def _remove_run_directories(directory, names):
+    root = Path(directory).resolve()
+    for name in names:
+        path = root / name
+        if path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction()) or not path.resolve().is_relative_to(root):
+            raise ValueError('Temporary data path leaves execution root')
+        if path.is_dir():
+            target = str(path)
+            if os.name == 'nt' and not target.startswith('\\\\?\\'):
+                target = ('\\\\?\\UNC\\' + target[2:] if target.startswith('\\\\')
+                          else '\\\\?\\' + target)
+            shutil.rmtree(target)
 
 
 def _trace_preview(value, *, depth=0, budget=None):

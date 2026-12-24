@@ -13,13 +13,17 @@ def describe_environment(arguments, *, workdir, egress, interception, timeout):
             # Never include source= host paths in the public environment.
             mounts.append({'path': fields['target'], 'kind': fields.get('type', 'bind'),
                            'read_only': bool(fields.get('readonly', False))})
+        elif argument == '--volumes-from' and next(iterator).endswith('-offline-runner:ro'):
+            mounts.append({'path': '/run/abb-runner', 'kind': 'volume', 'read_only': True})
         elif argument.startswith('--tmpfs='):
             path, options = argument.partition('=')[2].split(':', 1)
             parts = options.split(',')
             mounts.append({'path': path, 'kind': 'tmpfs', 'read_only': 'ro' in parts,
                            'executable': 'noexec' not in parts,
                            'size': next((part[5:] for part in parts if part.startswith('size=')), None)})
-        elif argument.startswith(('--cpus=', '--memory=', '--pids-limit=')):
+        elif argument == '--device=nvidia.com/gpu=0':
+            values['gpus'] = '1'
+        elif argument.startswith(('--cpus=', '--memory=', '--pids-limit=', '--gpus=')):
             key, value = argument[2:].split('=', 1)
             values[key] = value
     values['timeout_seconds'] = timeout

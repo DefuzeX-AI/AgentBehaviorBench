@@ -36,7 +36,7 @@ def test_local_complete_workflow_blocks_kuma(tmp_path, unit, monkeypatch):
     cases = runner.prepare_cases(unit)
     result = runner.run_case(unit, cases[0])
     assert result.passed and result.judge_delivery_status == 'received'
-    assert seen and 'spans.jsonl' in seen[0][0]['traces']
+    assert seen and list(seen[0][0]['traces']) == ['framework.jsonl']
     assert len(cases) == unit.case_count
 
 
@@ -45,7 +45,7 @@ def test_local_does_not_label_execution_failure_a_defect(tmp_path, unit, monkeyp
     from agentbench.sdk.judges import execute_judge
     runner, _ = native_runner(tmp_path, unit, monkeypatch, agent=FakeAgent(result_status='failed'))
     runner.run_case(unit, runner.prepare_cases(unit)[0])
-    request = json.loads((runner.directory/'evaluation/judge/request.json').read_bytes())
+    request = json.loads((runner.directory/'judge/request.json').read_bytes())
     monkeypatch.setattr(provider, 'ask_model', lambda *a, **kw: pytest.fail('Should not call model'))
     report = execute_judge(provider.judge, request, directory=runner.directory, environ={})
     assert report.status == 'inconclusive' and not report.issues

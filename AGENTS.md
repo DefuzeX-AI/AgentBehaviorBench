@@ -13,6 +13,7 @@ This file guides contributors and coding assistants. User setup belongs in
 | `agentbench/onboarding/build_agent_env/` | Planning, per-file generation, validation, persistence and registration. |
 | `agentbench/adapter/` | Framework loading and native input/output invocation. |
 | `agentbench/harness/` | Agent registry, suite scheduling, Case concurrency, recovery and results. |
+| `agentbench/trajectory/` | The ATIF trajectory (`trajectory.atif.json`): reading raw records, assembling official ATIF steps and the stored form. |
 | `agentbench/runtime/` | Generic Docker execution, runtime services and interception integration. |
 | `agentbench/runtime/source/` | Source checks and missing-file restoration before SDK startup; see its README. |
 | `agentbench/services/model-interceptor/` | Model protocol recognition, authentication, routing and traffic evidence. |
@@ -124,6 +125,10 @@ for stage ordering, checkpoints and extension points.
   interception, credential checks or evidence collection to make one Agent pass.
 - Never send `.env` contents or actual credentials as source evidence, commit them,
   or expose them in errors. Keep API diagnostics useful and sanitized.
+- The one unredacted record is `otel/raw/`, the byte-exact archive of each Agent
+  trace export. It stays owner-only in the attempt directory. Artifact readers,
+  viewers and Judge attachments must keep refusing it; derive redacted evidence
+  from it instead of exposing it.
 
 ## Verify the changed behavior
 
@@ -151,6 +156,14 @@ Distinguish a Judge's behavioral finding from an execution or evidence failure.
 Report skipped, blocked and failed checks accurately; do not hide them to claim
 the suite passes.
 
+## Internal writing language
+
+Write project-authored internal documentation, code comments, commit messages,
+PR titles and descriptions, and ground-truth explanatory text in English. Do not
+introduce Chinese prose into these materials. Preserve verbatim external evidence
+and recorded execution artifacts; do not translate them in place. Explicitly
+localized public documentation remains under `docs/otherLanguages/`.
+
 ## Maintain the user documentation
 
 Keep README's setup and onboarding links usable. Order the Agent addition guide
@@ -163,9 +176,8 @@ troubleshooting as issues are confirmed.
   web/package-lock.json and plugin requirements; explain which workflows need them.
 - Document Node/npm and `npm ci` / `npm run build` before promising a viewer.
   Headless runs do not need frontend assets; Python serves the built normal viewer.
-- Verify installation with CLI help, SDK discovery and the zero-credential offline
-  demo before asking users to configure paid services. Use the printed timestamped
-  result path when demonstrating `view`.
+- Verify installation with CLI help and SDK discovery before asking users to
+  configure paid services. Use the printed result path when demonstrating `view`.
 - Verify commands against actual `--help`, configuration precedence against code,
   and local links against exact Git path spelling/case. Do not leave empty
   troubleshooting headings or links to removed reports/CLI guides.

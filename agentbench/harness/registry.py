@@ -25,6 +25,8 @@ class AgentRegistration:
     case_count: int = 1
     requirement_path: Path | None = None
     max_steps: int | None = None
+    # Set only after verifying a frozen chat package, never parsed from registry text.
+    worker_image: str | None = None
 
 
 class AgentRegistry:

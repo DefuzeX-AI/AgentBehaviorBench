@@ -15,6 +15,10 @@ class CompatibleJSONTarget:
     def __init__(self, wires: Mapping[str, Callable[[], WireStrategy]]):
         self.wires = wires
 
+    def _prepare_payload(self, payload: dict, *, route: Route, target: Target) -> None:
+        """Apply target options before serialization and evidence capture."""
+        payload["model"] = target.model
+
     def prepare_request(
         self,
         request: object,
@@ -42,7 +46,7 @@ class CompatibleJSONTarget:
         except (ValueError, KeyError, TypeError) as exc:
             raise TargetRoutingError(str(exc)) from exc
         source_model = wire.source_model
-        payload["model"] = target.model
+        self._prepare_payload(payload, route=route, target=target)
         parsed = urlsplit(target.base_url)
         if parsed.scheme != "https" or not parsed.hostname:
             raise TargetRoutingError("Target base URL must use HTTPS")

@@ -8,7 +8,8 @@ from agentbench.runtime.interception.service_config import prepare_service_confi
 
 
 def _prepare(tmp_path, **extra):
-    env = dict(OPENROUTER_MODEL='selected-model', OPENROUTER_API_KEY='test-secret', **extra)
+    env = dict(ABB_MODEL_PROVIDER='openrouter', OPENROUTER_MODEL='selected-model',
+               OPENROUTER_API_KEY='test-secret', **extra)
     config = SimpleNamespace(mode='replace', observation_headers={}, observation_tool_purposes={},
                              routes=(), tool_routes=(), token_counting={},
                              credentials=(CredentialConfig('openai', 'OPENAI_API_KEY', 'bearer-token'),))

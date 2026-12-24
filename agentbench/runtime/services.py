@@ -34,6 +34,8 @@ class RuntimeServices:
         return DockerRuntime(**kwargs)
 
     def close(self) -> None:
+        # Images stay: the next Suite or chat reuses them. Superseded tags are
+        # removed when a newer one is built (see docker/image_retention.py).
         remaining = [item for item in self.resource_registry.snapshot() if item["status"] != "removed"]
         if remaining:
             names = ", ".join(str(item["name"]) for item in remaining)

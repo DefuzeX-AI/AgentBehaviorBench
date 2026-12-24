@@ -6,19 +6,18 @@ build-backend = "setuptools.build_meta"
 name = "defuzex-agentbench"
 version = "0.1.0"
 description = "Benchmark harness and framework adapters for DefuzeX agents."
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "filelock>=3.32.7,<4",
     "langgraph>=1.0,<2",
     "python-dotenv>=1,<2",
     "jsonschema>=4.23,<5",
     "PyYAML>=6,<7",
-    "tomli>=2,<3; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]
 acp = ["agent-client-protocol==0.12.1"]
-otel = ["opentelemetry-sdk>=1.30,<2"]
+otel = ["opentelemetry-sdk>=1.30,<2", "opentelemetry-proto>=1.30,<2", "grpcio>=1.60,<2"]
 
 [project.scripts]
 agentbench = "agentbench.cli.main:cli"
@@ -28,6 +27,7 @@ pem-env = "agentbench.runtime.interception.plugins:PemEnvironmentTrust"
 
 [project.entry-points."defuzex_agentbench.model_providers"]
 openrouter = "agentbench.runtime.interception.providers:OpenRouterProvider"
+defuze_server = "agentbench.runtime.interception.defuze_server:DefuzeServerProvider"
 
 [project.entry-points."defuzex_agentbench.adapters"]
 acp = "agentbench.adapter.acp:ACPAdapter"
@@ -38,6 +38,7 @@ where = ["."]
 include = ["agentbench*"]
 
 [tool.setuptools.package-data]
+"agentbench.harness.otel" = ["README.md", "assets/*/*"]
 "agentbench.onboarding.build_agent_env.common" = ["assets/*.md", "assets/*.json"]
 "agentbench.runtime.interception" = ["model-providers.toml"]
 "agentbench.observe" = ["failure_rules.json"]

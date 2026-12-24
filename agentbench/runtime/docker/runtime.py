@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from uuid import uuid4
@@ -50,9 +51,11 @@ from .egress_observer import (
 )
 from .interceptor_image import LocalInterceptorImageProvider, default_interceptor_image_provider
 from .interceptor_policy import InterceptorPolicy
-from .policy import DockerPolicy, EgressSettings
+from .policy import DockerPolicy, EgressSettings, with_resource_limits
 from .session import DockerSession
 from .resources import ResourceRegistry
+from . import ownership, reaper
+from .copy_in import copy_into
 from .worker_build import worker_build_context
 
 
@@ -72,6 +75,11 @@ class DockerUnavailableError(DockerRuntimeError, RuntimeInfrastructureError):
 
 
 class DockerRuntime:
+    # A removal interrupted once (a busy daemon, a killed client) is retried
+    # before the resource is reported as left behind.
+    cleanup_attempts = 3
+    cleanup_retry_seconds = 0.5
+
     def __init__(
         self,
         *,
@@ -147,12 +155,21 @@ class DockerRuntime:
 
     @timed('Prepare Docker session', kind='preparation')
     def start(self, agent: AgentDescriptor, *, invocation=None, argv=None, exclude_environment=(),
-              preparation_deadline: Deadline | None = None) -> RuntimeSession:
+              preparation_deadline: Deadline | None = None, before_start=None) -> RuntimeSession:
+        """Build, create and start the Agent container and return its session.
+
+        ``before_start(commands, container)``, when given, runs once the Agent
+        container exists and before it starts; chat uses it to place files the
+        Agent must find at launch. Its failure removes the container like any
+        other partial startup.
+        """
         # Check cancellation, the preparation deadline, and Docker availability first.
         self.control.check()
         preparation = preparation_deadline or Deadline.after(self._limits.preparation_seconds)
         preparation.check()
         self._check_available(deadline=preparation)
+        # Clear what an earlier process could not remove, before adding more.
+        reaper.reap_once(self._commands)
         # Load the Agent container and network-interception configuration.
         config = AgentContainerConfig.from_agent_dir(
             agent.path,
@@ -160,6 +177,9 @@ class DockerRuntime:
             environ=self._environ,
             model_provider=self._model_provider,
         )
+        weights = None
+        if config.resources.model_cache:
+            weights = _model_cache_mount(config.agent_id, optional=config.resources.gpus == 0)
         interception = InterceptionConfig.from_agent_dir(agent.path)
         from agentbench.runtime.interception.native_model import bind_model_routes
         interception = bind_model_routes(interception, config.model_target, config.model_metadata_paths)
@@ -169,7 +189,11 @@ class DockerRuntime:
             plan = resolve_target_routing(self._environ, config.replacement_model_provider)
             for target in plan.targets.values():
                 self._secret_resolver.require(target.credential_env)
-        if invocation is not None:
+        frozen = getattr(agent, "worker_image", None)
+        if frozen and invocation is not None:
+            image = frozen
+            self._require_non_root_image(image, deadline=preparation)
+        elif invocation is not None:
             # Jobs with input/output directories use the staged worker build context.
             with worker_build_context(config, control=self.control, deadline=preparation) as (context, dockerfile):
                 image = self._images.build(context=context, dockerfile=dockerfile, repository=config.agent_id,
@@ -202,6 +226,8 @@ class DockerRuntime:
         trace_state: InterceptionTraceState | None = None
         planned_network = False
         planned_agent = False
+        runner_name = f"defuzex-{suffix}-offline-runner"
+        planned_runner = False
         process: subprocess.Popen[str] | None = None
         session: DockerSession | None = None
         cleanup_lock = threading.Lock()
@@ -218,43 +244,61 @@ class DockerRuntime:
                         raise cleanup_error
                     return
                 cleaned = True
-                deadline = Deadline.after(self._limits.cleanup_seconds)
-                errors: list[str] = []
 
-                if planned_agent:
+                def remove_agent(deadline: Deadline, first: bool) -> None:
                     # Stop the Agent gracefully before removing its container.
-                    if process is not None and process.poll() is None and not self.control.forced:
+                    if first and process is not None and process.poll() is None and not self.control.forced:
                         try:
                             self._commands.run(["container", "stop", "--time", "5", agent_name],
                                                cleanup=True, timeout=7, deadline=deadline)
                         except Exception:
                             pass  # Force removal below is authoritative.
-                    try:
-                        self._remove_resource("container", agent_name, deadline=deadline)
-                    except Exception as exc:
-                        errors.append(str(exc))
+                    self._remove_resource("container", agent_name, deadline=deadline)
 
-                if self.control.cancelled and trace_state is not None:
-                    trace_state.fail()
+                def remove_runner(deadline: Deadline, first: bool) -> None:
+                    self._remove_resource("container", runner_name, deadline=deadline)
 
-                if interceptor is not None:
-                    # Stop the network interceptor after the Agent exits.
-                    try:
+                def fail_trace(deadline: Deadline, first: bool) -> None:
+                    if self.control.cancelled and trace_state is not None:
+                        trace_state.fail()
+
+                def remove_interceptor(deadline: Deadline, first: bool) -> None:
+                    # Stop the network interceptor after the Agent exits. Its own
+                    # close is single-use, so a retry removes the container directly.
+                    if first:
                         interceptor.close(deadline=deadline)
-                    except Exception as exc:
-                        errors.append(str(exc))
-                if egress_observer is not None:
+                    else:
+                        self._remove_resource("container", interceptor.container_name, deadline=deadline)
+
+                def remove_observer(deadline: Deadline, first: bool) -> None:
                     # Nothing can reach the observer once the interceptor is gone.
-                    try:
-                        egress_observer.close(deadline=deadline)
-                    except Exception as exc:
-                        errors.append(str(exc))
-                if planned_network:
+                    egress_observer.close(deadline=deadline)
+
+                def remove_network(deadline: Deadline, first: bool) -> None:
                     # Remove the Docker network created for this job last.
-                    try:
-                        self._remove_resource("network", network_name, deadline=deadline)
-                    except Exception as exc:
-                        errors.append(str(exc))
+                    self._remove_resource("network", network_name, deadline=deadline)
+
+                pending = [step for wanted, step in (
+                    (planned_agent, remove_agent), (planned_runner, remove_runner), (True, fail_trace),
+                    (interceptor is not None, remove_interceptor),
+                    (egress_observer is not None, remove_observer),
+                    (planned_network, remove_network)) if wanted]
+                errors: list[str] = []
+                for attempt in range(self.cleanup_attempts):
+                    if attempt:
+                        time.sleep(self.cleanup_retry_seconds)
+                    errors, failed = [], []
+                    for step in pending:
+                        # Each resource has its own budget: a slow removal must not
+                        # leave the resources after it without any time at all.
+                        try:
+                            step(Deadline.after(self._limits.cleanup_seconds), attempt == 0)
+                        except Exception as exc:
+                            errors.append(str(exc))
+                            failed.append(step)
+                    pending = failed
+                    if not pending:
+                        break
                 if errors:
                     cleanup_error = DockerCleanupError("; ".join(errors))
                     raise cleanup_error
@@ -323,8 +367,21 @@ class DockerRuntime:
                 *network_arguments,
                 "--workdir",
                 config.workdir,
-                *self._policy.run_arguments(),
+                # An Agent's declared CPU, memory and process limits replace the policy's.
+                *with_resource_limits(
+                    self._policy.run_arguments(), config.resources,
+                    nvidia_cdi=config.resources.gpus == 1 and self._has_nvidia_cdi(preparation),
+                ),
             ]
+            if config.resources.offline_runner:
+                self._require_non_root_image(image, deadline=preparation)
+                self._plan_resource("container", runner_name, "offline-runner", suffix)
+                planned_runner = True
+                self._start_offline_runner(runner_name, suffix, image, preparation)
+                command.extend(("--volumes-from", runner_name + ":ro"))
+                agent_environment["ABB_OFFLINE_RUNNER"] = "1"
+            if weights is not None:
+                command.extend(("--mount", weights))
             if interceptor is not None:
                 # Mount the interceptor certificate into the Agent container.
                 command.extend(
@@ -369,6 +426,10 @@ class DockerRuntime:
             with span("Create Agent container", kind="preparation"):
                 self._create_resource("container", agent_name, command, deadline=preparation)
             preparation.check()
+            if before_start is not None:
+                with span("Place files before start", kind="preparation"):
+                    before_start(self._commands, agent_name)
+                preparation.check()
             
             # Start the Agent container and capture stdout and stderr.
             # For KUMA evaluations, config.argv starts the KUMA worker, which selects
@@ -391,6 +452,8 @@ class DockerRuntime:
                 control=self.control,
                 default_timeout=self._timeout_override or config.timeout_sec,
                 runtime_error_checker=trace_state.check_persistence if trace_state is not None else None,
+                copy_in=lambda source, directory=None, *, name=agent_name: copy_into(
+                    self._commands, name, source, directory=directory),
                 trace_checkpoint=(
                     trace_state.checkpoint
                     if interception is not None
@@ -402,6 +465,7 @@ class DockerRuntime:
                     else None
                 ),
             )
+            session.worker_container = agent_name
             self.control.check()
             return session
         except BaseException as original:
@@ -441,7 +505,8 @@ class DockerRuntime:
         # inside run would escape the single build preparation policy.
         self._run("image", "inspect", image, deadline=deadline)
         container_name = f"defuzex-{suffix}-interceptor"
-        secret_dir = Path(tempfile.mkdtemp(prefix="defuzex-model-interceptor-"))
+        # The owner ID lets the reaper remove this directory if the process dies.
+        secret_dir = Path(tempfile.mkdtemp(prefix=f"{reaper.SECRET_PREFIX}{ownership.current_owner()}-"))
         config_file = secret_dir / "interceptor_config.json"
         ca_dir = secret_dir / "ca"
         ca_certificate = ca_dir / "mitmproxy-ca-cert.pem"
@@ -746,6 +811,34 @@ class DockerRuntime:
         finally:
             owned.unlink(missing_ok=True)
 
+    def _start_offline_runner(self, name, suffix, image, deadline):
+        """Share only a fresh Unix-socket volume. No host paths, secrets or network."""
+        volumes = self._run("image", "inspect", "--format", "{{json .Config.Volumes}}",
+                            image, deadline=deadline).stdout.strip()
+        if volumes not in ("null", "{}"):
+            raise DockerRuntimeError("Offline runner image must not declare additional volumes")
+        arguments = [
+            "create", "--init", "--name", name, *self._labels("offline-runner", suffix),
+            "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+            "--memory=256m", "--cpus=1", "--pids-limit=64",
+            "--mount", "type=volume,target=/run/abb-runner",
+            "--entrypoint", "python", image, "-I", "-B", "/opt/agent/bootstrap/offline_runner.py",
+        ]
+        self._create_resource("container", name, arguments, deadline=deadline)
+        self._run("start", name, deadline=deadline)
+        self._run("exec", name, "python", "-I", "-B", "/opt/agent/bootstrap/offline_runner.py",
+                  "--check", deadline=deadline)
+
+    def _has_nvidia_cdi(self, deadline: Deadline | None) -> bool:
+        # Some engines route an unqualified GPU request to the wrong vendor.
+        # Older Docker versions lack DiscoveredDevices and use --gpus as before.
+        result = self._run_quiet(
+            "info", "--format", "{{range .DiscoveredDevices}}{{println .Source .ID}}{{end}}",
+            capture=True, deadline=deadline,
+        )
+        return (result is not None and result.returncode == 0
+                and "cdi nvidia.com/gpu=0" in result.stdout.splitlines())
+
     def _require_non_root_image(self, image: str, *, deadline: Deadline | None = None) -> None:
         result = self._run(
             "image", "inspect", "--format", "{{.Config.User}}", image, deadline=deadline,
@@ -800,8 +893,10 @@ class DockerRuntime:
         }
 
     def _labels(self, role: str, suffix: str) -> list[str]:
-        return [part for key, value in self._resource_identity(role, suffix).items()
-                for part in ("--label", f"abb.{key}={value}")]
+        labels = [part for key, value in self._resource_identity(role, suffix).items()
+                  for part in ("--label", f"abb.{key}={value}")]
+        # Lets a later process tell an abandoned resource from one in use.
+        return [*labels, "--label", f"{ownership.OWNER_LABEL}={ownership.current_owner()}"]
 
     def _plan_resource(self, kind: str, name: str, role: str, suffix: str) -> None:
         self._resources.plan(kind, name, self._resource_identity(role, suffix))
@@ -819,7 +914,16 @@ class DockerRuntime:
         deadline = deadline or Deadline.after(self._limits.cleanup_seconds)
         try:
             arguments = [kind, "rm", *(["--force"] if kind == "container" else []), name]
+            if kind == "container" and name.endswith("-offline-runner"):
+                arguments.insert(-1, "--volumes")
             removed = self._commands.run(arguments, cleanup=True, timeout=15, deadline=deadline)
+            # A container started with auto-removal can still be disappearing
+            # after its process exits. Confirm absence within this resource's
+            # existing deadline rather than marking the finished run failed.
+            while (kind == "container" and removed.returncode and deadline.remaining()
+                   and f"removal of container {name} is already in progress" in (removed.stderr or "").lower()):
+                time.sleep(min(0.25, deadline.remaining()))
+                removed = self._commands.run(arguments, cleanup=True, timeout=15, deadline=deadline)
             if removed.returncode != 0:
                 # An interrupted creation may have left nothing. Only explicit
                 # absence is success; daemon/network errors must remain visible.
@@ -839,6 +943,21 @@ class DockerRuntime:
             if isinstance(exc, DockerCleanupError):
                 raise
             raise DockerCleanupError(f"Could not confirm removal of {kind} {name}: {exc}") from exc
+
+
+def _model_cache_mount(agent_id: str, *, optional: bool = False) -> str | None:
+    """CPU workers can defer loading weights until the first model-backed tool call."""
+    import re
+    from agentbench.project import project_root
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", agent_id):
+        raise DockerRuntimeError("Invalid Agent ID for model cache")
+    root = project_root() / "cache" / "model-weights"
+    path = root / agent_id
+    if optional and not path.exists() and not path.is_symlink():
+        return None
+    if not path.is_dir() or path.resolve().parent != root.resolve() or path.is_symlink() or "," in str(path):
+        raise DockerRuntimeError(f"Prepare cache/model-weights/{agent_id} as a local directory before starting")
+    return _bind_mount(path, "/model-weights")
 
 
 def _bind_mount(source: Path, target: str) -> str:

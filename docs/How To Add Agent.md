@@ -8,7 +8,7 @@ Follow these steps from the ABB checkout root with its virtual environment activ
 
 ## 1. Prepare the environment
 
-Install Git and Python 3.10+, then complete the startup guide linked above. Docker must be available to your user for Agent execution and certification. Install KUMA in the same virtual environment as ABB when using KUMA generation or validation:
+Install Git and Python 3.11+, then complete the startup guide linked above. Docker must be available to your user for Agent execution and certification. Install KUMA in the same virtual environment as ABB when using KUMA generation or validation:
 
 ```bash
 python -m pip install -e .
@@ -138,6 +138,21 @@ adapter, input/output mapping, environment declarations and model/tool routes.
 Check that entrypoint paths and required inputs match the actual source. Declaring
 a route or environment variable does not implement a tool or provision a service.
 
+Every Agent container runs with 1 CPU, 2 GiB of memory and at most 128 processes
+and threads. An Agent whose own runtime needs more (a browser, a notebook kernel,
+a local build) can raise these limits for itself; each field is optional:
+
+```toml
+[runtime.resources]
+cpus = 2            # 0.25 to 8
+memory = "4g"       # "256m" to "16g"
+pids_limit = 1024   # 64 to 4096
+```
+
+The values apply to that Agent's container in chat and in evaluation runs and are
+recorded in `request/execution-environment.json`. Other fields are rejected; the
+container's capability and privilege restrictions are not configurable.
+
 ### `bindings/*.py`
 
 For LangGraph, the binding exports a synchronous zero-argument factory returning the real invokable Agent and adapts native input/output and lifecycle cleanup. ACP integrations use the native ACP command and protocol configured in `agent.toml`; a Python binding factory is not required. Neither form should replace the Agent’s behavior.
@@ -263,3 +278,7 @@ If the viewer reports Trace UI not built, build `web/`. For Docker errors, run `
 [CLI reference](cli.md) · [Detailed troubleshooting](Troubleshooting.md)
 
 Model selection defaults to OpenRouter -> DeepSeek -> GLM; omit `[model]` for ordinary Agents. An explicit `[model] provider="..."` fixes the provider and overrides global selection. Configurable ACP launchers must consume runtime model settings. Constrained native integrations additionally declare `source="native"`, a reason and dedicated credentials. Do not generate redundant default declarations or repeated setup comments. See [model selection](Model-Selection.md).
+
+## Agent trace configuration
+
+During onboarding, use `agentbench agent add -b --otel-profile PROFILE` to select the exporter or instrumentation for the actual target process. Record the selection in the unit's outer `[otel]` table. Check the pinned launcher for environment overrides. Verify a real run's Case-level `otel/status.json`, then cite an exported span before declaring model or tool coverage. [Profiles, example manifests and verification](../agentbench/harness/otel/README.md)

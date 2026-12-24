@@ -1,4 +1,6 @@
 """ACP callbacks with bounded reply accumulation and explicit permission decisions."""
+import asyncio
+
 from acp import RequestError
 from acp.schema import RequestPermissionResponse, AllowedOutcome, DeniedOutcome
 from .errors import ACPError
@@ -19,6 +21,7 @@ class ACPClient:
         self.terminals = Terminals(config, emit)
         self.pending_updates = []
         self.pending_bytes = 0
+        self.last_update = 0.0
 
     async def bind_session(self, session_id):
         self.session_id = session_id
@@ -43,6 +46,7 @@ class ACPClient:
                 self.pending_updates.append((session_id, update))
                 return
             self.check_session(session_id)
+            self.last_update = asyncio.get_running_loop().time()
             event = plain(update)
             self.emit('session_update', {'session_id': session_id, 'update': event})
             if event.get('sessionUpdate') == 'agent_message_chunk':

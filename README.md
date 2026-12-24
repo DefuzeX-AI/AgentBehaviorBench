@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img alt="Python 3.10 or newer" src="https://img.shields.io/badge/Python-3.10%2B-8a008a">
+  <img alt="Python 3.11 or newer" src="https://img.shields.io/badge/Python-3.11%2B-8a008a">
   <img alt="MIT License" src="https://img.shields.io/badge/License-MIT-0086c9">
   <img alt="Package version 0.1.0" src="https://img.shields.io/badge/pypi%20package-0.1.0-2acb16">
 </p>
@@ -94,6 +94,7 @@ for installation inputs and manual source prerequisites.
 - [How to add an Agent](docs/How%20To%20Add%20Agent.md)
 - [CLI reference](docs/cli.md)
 - [Native cases and independent Judges (no KUMA required)](docs/Native-Cases.md)
+- [Shared Python and JSON CLI evaluation service](docs/Evaluation-Service.md)
 - [How to start ABB](docs/Guide.md)
 
 ## Evaluation SDK and Judge
@@ -113,6 +114,7 @@ still incur costs. It is not the official Judge used for benchmark results.
 
 ## More documentation
 
+- [Agent-owned result storage and trajectory archives](docs/Result-Storage.md)
 - [Results and troubleshooting](docs/Troubleshooting.md)
 - [Per-Case execution timelines and persisted timings](docs/Runtime-Timings.md)
 

@@ -10,6 +10,7 @@ from ..security.redaction import redact
 from ..error import ErrorCode, InterceptorAuthenticationError, TargetRoutingError
 from ..registry import load_authentication, load_protocols, load_targets, load_wires
 from ..observation.capture import ResponseCapture
+from ..observation.stream import StreamEvidence
 from ..transport.json import json_bytes
 from ..routing.automatic import AutomaticModelRouter
 from ..routing.targets import ModelTargetRouter
@@ -48,12 +49,23 @@ class ReplaceInterceptor(CommonInterceptor):
         except TargetRoutingError as exc:
             self._error(flow, str(exc), 422, code=ErrorCode.REQUEST_PREPARATION_FAILED)
             return
-        if route is None and self.policy.permits_tool(flow.request):
+        metadata_route = next((r for r in self.config.tool_routes
+                               if r.purpose == 'metadata' and self.policy.matches(r, flow.request)), None)
+        shared_metadata = metadata_route is not None and 'shared' in self.credentials
+        if route is None and (self.policy.permits_tool(flow.request) or shared_metadata):
             # Bind tool egress to the approved Host, not a possibly different
             # transparent destination IP/SNI supplied by the caller.
             flow.request.host = flow.request.pretty_host.rstrip(".").lower()
-            tool = next(r for r in self.config.tool_routes if self.policy.matches(r, flow.request))
+            tool = metadata_route if shared_metadata else next(
+                r for r in self.config.tool_routes if self.policy.matches(r, flow.request))
             flow.metadata.update(abb_tool=True, purpose=tool.purpose, required=tool.required)
+            if tool.purpose == 'metadata':
+                from .metadata import authorize_shared_metadata
+                try:
+                    authorize_shared_metadata(flow.request, self.config, self.authentication)
+                except InterceptorAuthenticationError as exc:
+                    self._error(flow, str(exc), 401, code=ErrorCode.AUTHENTICATION_FAILED)
+                    return
             events.emit('tool_request', **self._tool_fields(flow), **self._body(flow.request))
             return
         if route is None:
@@ -166,6 +178,7 @@ class ReplaceInterceptor(CommonInterceptor):
         if "text/event-stream" not in ct.lower() or flow.response.status_code >= 400:
             return
         converter = wire.stream()
+        evidence = StreamEvidence()
         capture = ResponseCapture(self.config.max_trace_bytes)
         client_capture = (ResponseCapture(self.config.max_trace_bytes)
                           if getattr(wire, "capture_client_stream", False) else None)
@@ -183,6 +196,10 @@ class ReplaceInterceptor(CommonInterceptor):
             if flow.metadata.get("defuzex_stream_failed") or flow.metadata.get("defuzex_timed_out"):
                 return [] if chunk else b""
             try:
+                for frame in evidence.feed(chunk):
+                    events.emit("llm_delta", **self._fields(flow), sequence=frame['sequence'],
+                                payload=redact(frame['payload'], self.secrets),
+                                elapsed_ms=round((time.monotonic()-flow.metadata["defuzex_started"])*1000, 3))
                 if chunk:
                     capture.write(chunk)
                 forwarded = converter.feed(chunk)
