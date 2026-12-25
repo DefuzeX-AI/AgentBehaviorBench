@@ -4,9 +4,11 @@ import json
 
 from harbor.models.trajectories import (Agent, Step, Trajectory, ToolCall,
     Observation, ObservationResult, SubagentTrajectoryRef, Metrics, FinalMetrics)
+from agentbench.trajectory.evidence.clock import clock
 from . import SCHEMA_VERSION
 from .contracts import EvidenceIssue
 from .otel_times import SpanTimes
+from .tool_sets import ToolSets
 
 
 def text(value):
@@ -41,6 +43,7 @@ def assemble_atif(bundle, graph, provenance):
     tools = {t["id"]: t for t in bundle.tools}
     attached, issues = set(), graph.issues
     clocks = SpanTimes(bundle, issues)
+    tool_sets = ToolSets() if bundle.builder_version >= 29 else None
 
     def operation_time(record):
         native = [r for r in record.get("agent_otel", []) if r.get("start_time") and r.get("unix_nano")]
@@ -48,12 +51,20 @@ def assemble_atif(bundle, graph, provenance):
             return {**native[0], "unix_nano": int(native[0]["unix_nano"])}
         span = bundle.spans.get(record.get("span")) or {}
         native = span.get("native_id")
+        # The wire lead is an association estimate, never a captured timestamp.
+        # Present an unpaired model request at its recorded time in every branch.
+        if (bundle.builder_version >= 28 and not native and record.get("source") == "wire"
+                and record.get("kind") == "model"):
+            return clock(record.get("timestamp"))
         # A record merged in from the wire or ACP carries its own clock.
         return clocks.start(record, native) if native else record.get("clock")
 
     def unassigned(record):
         timing = operation_time(record)
-        return {**record, "timestamp": timing["start_time"] if timing else None, "ended_at": None}
+        entry = {**record, "timestamp": timing["start_time"] if timing else None, "ended_at": None}
+        if tool_sets is not None and record["kind"] == "model":
+            tool_sets.attach_model(entry, record)
+        return entry
 
     def order(record, timing):
         # Without a clock the original source line still preserves local order.
@@ -120,6 +131,9 @@ def assemble_atif(bundle, graph, provenance):
                                   extra={"abb": annotation} if annotation else None))
         reasoning = output.get("reasoning")
         timing = operation_time(model)
+        if (bundle.builder_version >= 28 and model.get("source") == "wire" and timing
+                and timing != model.get("clock") and not model.get("agent_otel") and not model.get("span")):
+            noted["timing"] = {"basis": "network_request", "network_request": model["timestamp"]}
         step = Step(step_id=1, source="agent", timestamp=timing["start_time"] if timing else None,
             message=text(output.get("text")), reasoning_content=reasoning if isinstance(reasoning, str) else None,
             model_name=model["output"].get("model") or model["input"].get("model"),
@@ -190,6 +204,13 @@ def assemble_atif(bundle, graph, provenance):
         steps = [s for _, _, s in sorted(pending[nid], key=lambda x: (x[0], x[1]))]
         for i, step in enumerate(steps, 1):
             step.step_id = i
+            if tool_sets is not None:
+                abb = (step.extra or {}).get("abb", {})
+                if "model_record" in abb:
+                    tool_sets.attach_model(abb, abb["model_record"])
+        if bundle.builder_version >= 28:
+            from .model_context import project_inputs
+            project_inputs(steps)
         children = [build(cid, {*ancestors, nid}) for cid, child in sorted(graph.nodes.items())
                     if child.parent_id == nid and cid in valid_nodes]
         extra = {"execution": asdict(node)}
@@ -204,6 +225,16 @@ def assemble_atif(bundle, graph, provenance):
             extra["raw_records"] = bundle.raw_records
             extra["auxiliary_artifacts"] = bundle.auxiliary_artifacts
             extra["delegation_facts"] = graph.delegation_facts
+            if bundle.builder_version >= 28:
+                from .wire_supplement import wire_supplement
+                failed = []
+                unmatched = wire_supplement(bundle, tool_sets, failed)
+                if failed:
+                    extra["failed_tool_requests"] = failed
+                if unmatched:
+                    extra["unassigned_model_calls"] = unmatched
+            if tool_sets is not None and tool_sets.values:
+                extra["tool_sets"] = tool_sets.values
             if bundle.coverage:
                 extra["coverage"] = bundle.coverage
         doc = Trajectory(schema_version=SCHEMA_VERSION, trajectory_id=nid, session_id=bundle.run["run_id"],

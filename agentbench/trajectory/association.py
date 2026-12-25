@@ -191,6 +191,12 @@ def merge(models, tools, network, native, *, tool_ids=ToolIdAdapter(), version=B
         paired.add(wire["id"])
         record["sources"] = [NETWORK, TRACE]
         record["call_id"] = record.get("call_id") or wire["call_id"]
+        # Native spans can flatten provider-specific function declarations.
+        # Keep the exact list from the already paired, complete request.
+        if (version >= 29 and record["call_id"] == wire["call_id"]
+                and not wire.get("identity_conflicts") and not (wire.get("raw_request") or {}).get("truncated")
+                and isinstance((wire.get("input") or {}).get("tools"), list)):
+            record["wire_tools"] = wire["input"]["tools"]
         if wire.get("ambiguous_tool_ids"):
             record["ambiguous_tool_ids"] = wire["ambiguous_tool_ids"]
         record["evidence"] = [*record["evidence"], *wire["evidence"]]

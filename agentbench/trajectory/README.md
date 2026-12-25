@@ -49,6 +49,59 @@ the Python modules under `trajectory/`, including the shared readers and decoder
 See [Automatic derivation](../../docs/ATIF-Experiment.md#automatic-derivation)
 and [Stored form](../../docs/ATIF-Experiment.md#stored-form).
 
+## Tool inventories in builder v29
+
+The ATIF v1.8 root stores each distinct recorded tool list once under
+`extra.abb.tool_sets`. Each model step uses `extra.abb.tools_ref` to select
+a list in that root, including steps in embedded trajectories. Unassigned
+records and supplemental wire calls can carry the same `tools_ref` directly.
+The reference records availability, independent of which tools were called.
+
+Rejected requests with a recorded tool list and a unique HTTP error pair
+in the supplementary log appear in `extra.abb.failed_tool_requests`. They
+carry a reference and HTTP status and do not create model steps.
+
+The first occurrence gets T1. List order, names, descriptions and complete
+schemas matter. A reference to an empty list records an explicit empty list.
+A missing reference means no list was established for this particular request.
+Never reuse the previous step's list by default.
+
+Prefer the paired network request when its declarations differ in shape from
+the native span. An anonymous tool-message suffix can be treated as declarations
+only when corroborated by a complete inventory from the run. Identified tool
+returns remain messages. To resolve a step against the stored JSON document:
+
+```python
+from agentbench.trajectory.atif.tool_sets import resolve_tools
+
+tools = resolve_tools(document, step.get("extra", {}).get("abb", {}))
+```
+
+## Evidence rules in builder v28
+
+The stored schema remains ATIF v1.8. For presentation use native span starts,
+ACP prompt starts and, for wire-only model calls, the recorded request time.
+The interceptor lead estimate used during association cannot move a displayed
+wire request before its prompt. The step's `extra.abb.timing` identifies the
+request clock when it replaces an estimate. Ordering is local to a trajectory.
+A timestamp alone never establishes a tool association or branch ownership.
+
+`step.extra.abb.model_input_delta` keeps the first occurrence of each distinct
+role, tool call ID and visible text in an execution, including changed context
+and compacted variants. A user role in model history may be framework input.
+Only recorded user steps define turns. The delta omits inline media and repeated
+text and cannot reconstruct the complete request. Message positions are zero
+based. A matching earlier call can refer to the receiving step through
+`tool_calls[].extra.abb.model_result_refs`. If the content already appears in
+the original observation, `observation_index` points into its results.
+An input message alone does not establish a tool execution or a successful run.
+
+`extra.abb.unassigned_model_calls` holds uniquely paired, same-run wire
+requests and responses that Langfuse coverage could not account for. These
+supplemental records have no attributed step, token totals or execution owner.
+Their text is deduplicated separately in request order. Check raw evidence
+before sharing because model-visible text may include private data.
+
 ## Evidence rules in builder v27
 
 For MedRAX LangGraph runs, the native execute node invokes each tool with

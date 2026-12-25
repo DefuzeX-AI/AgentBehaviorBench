@@ -103,8 +103,8 @@ def test_a_turn_the_trace_lost_is_rebuilt_from_the_wire_and_acp(tmp_path):
     assert view(document) == [("user", "one", ["acp"]), ("agent", "first answer", ["network", "trace", "acp"]),
                               ("user", "two", ["acp"]), ("agent", "", ["network"]),
                               ("agent", "second answer", ["network", "acp"])]
-    # The wire request is dated back by the lead the interceptor trails a span by.
-    assert [step.timestamp for step in document.steps[3:]] == [moment(12), moment(15)]
+    # Presentation uses the recorded request times. Pairing still uses its own lead.
+    assert [step.timestamp for step in document.steps[3:]] == [moment(12.14), moment(15.14)]
     emitted, = document.steps[3].tool_calls
     executed, = document.steps[3].observation.results
     assert emitted.extra == {"abb": {"sources": ["acp"]}} and executed.content == "a.txt"

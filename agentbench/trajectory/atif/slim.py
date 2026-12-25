@@ -70,6 +70,7 @@ def issues(key, value, context):
 
 def unassigned_records(key, value, context):
     return {key: [{**_present(kind=record.get("kind"), source=record.get("source"),
+                              tools_ref=record.get("tools_ref"),
                               tool_name=record.get("tool_name"), tool_call_id=record.get("tool_call_id"),
                               timestamp=record.get("timestamp")),
                    "evidence": context["records"][record["id"]]} for record in value]}
@@ -138,6 +139,9 @@ DOCUMENT = {
     "issues": issues,
     "unassigned_records": unassigned_records,
     "delegation_facts": delegation_facts,
+    "unassigned_model_calls": keep,
+    "tool_sets": keep,
+    "failed_tool_requests": keep,
     "raw_records": drop,              # the attempt directory holds every record
     "invocations": drop,              # steps/NNNN/{input,request,result}.json
     "native_events": drop,            # steps/NNNN/acp-events.jsonl
@@ -148,6 +152,9 @@ DOCUMENT = {
 STEP = {
     "record_ids": drop,               # replaced by the evidence pointers
     "model_record": model_record,
+    "timing": keep,
+    "model_input_delta": keep,
+    "tools_ref": keep,
     "invocation": invocation,
     "execution_start": execution_start,
     "evidence": as_pointers,
@@ -165,6 +172,7 @@ TOOL_CALL = {
     "sources": keep,                  # which of trace / acp recorded the call's execution
     "kind": keep,
     "evidence": as_pointers,
+    "model_result_refs": keep,
     "message_index": keep,            # zero-based position of the tool message in the cited request
 }
 
@@ -287,7 +295,11 @@ def check_pointers(document, directory):
     resolve = _resolver(directory)
     lines = {}
     for position, target, _ in _positions(document):
-        for pointer in _all_pointers(target.get("extra")):
+        extra = target.get("extra")
+        if position == "trajectory" and extra and "tool_sets" in extra.get("abb", {}):
+            # A tool schema may contain literal examples with file and line fields.
+            extra = {"abb": {k: v for k, v in extra["abb"].items() if k != "tool_sets"}}
+        for pointer in _all_pointers(extra):
             path = resolve(pointer["file"])
             if path is None or not path.is_file():
                 raise ValueError(f"{position} points to a missing evidence file: {pointer['file']}")
@@ -304,6 +316,8 @@ def stored_document(document, directory):
     """The validated stored form of a complete document built from ``directory``."""
     from harbor.models.trajectories import Trajectory
     stored = slim(document.to_json_dict() if hasattr(document, "to_json_dict") else document, directory)
+    from .tool_sets import check_tool_sets
+    check_tool_sets(stored)
     check_pointers(stored, directory)
     Trajectory.model_validate(stored)
     return stored

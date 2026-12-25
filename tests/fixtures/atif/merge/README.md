@@ -14,6 +14,12 @@ and compares the result with `expected.json`.
 | `lost_model_call` | The export stopped early: one model call and one tool exist only on the wire and in ACP. |
 | `parallel_children_lost_turn` | Two children spawned by one call; the trace has nothing of the second turn. |
 
+Builder v28 orders two unassigned parallel operations in
+`parallel_children_lost_turn` by their recorded times. The native model span
+at 17:09:59.438 UTC precedes the wire-only request at 17:09:59.478257 UTC
+(network line 5). The previous 140 ms subtraction put the wire step first.
+Both operations remain unassigned. This ordering implies no dependency.
+
 ## What was cut
 
 `trim_run.py <run directory> <new fixture directory>` made each directory. The

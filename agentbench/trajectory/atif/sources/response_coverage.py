@@ -23,18 +23,60 @@ def _key(output):
         return stable_id(text, calls)
 
 
+def _layout(messages, tools):
+    # Callback adapters can rewrite assistant proposals and tool responses.
+    # Require identical instructions and user messages as well as the full list.
+    return stable_id([(i, m["role"], m.get("content")) for i, m in enumerate(messages)
+                      if isinstance(m, dict) and m.get("role") in ("system", "developer", "user")], tools)
+
+
+def _split_declarations(models, observed):
+    """Some callback serializers append definitions as anonymous tool messages.
+
+    Recognize only an entire suffix independently recorded as the tools array
+    of a request with that layout. Never consume an identified tool result.
+    """
+    for model in models:
+        request = model["input"]
+        messages = request.get("messages")
+        if "tools" in request or not isinstance(messages, list) or model.get("identity_conflicts"):
+            continue
+        matches = []
+        for count in observed.get(len(messages), {}):
+            suffix = messages[-count:]
+            if not all(isinstance(m, dict) and set(m) == {"role", "content"} and m["role"] == "tool"
+                       and isinstance(m["content"], dict) for m in suffix):
+                continue
+            tools = [m["content"] for m in suffix]
+            if _layout(messages[:-count], tools) in observed[len(messages)][count]:
+                matches.append(tools)
+        if len(matches) == 1:
+            tools, = matches
+            model["input"] = {**request, "messages": messages[:-len(tools)], "tools": tools}
+
+
 def check_responses(bundle, path):
     if not path.is_file():
         return
     available = Counter(_key(m.get("client_output") or m["output"]) for m in bundle.models)
     missing, unknown = [], []
     matched = 0
+    inventories = {}
     with path.open(encoding="utf-8") as stream:
         for number, line in enumerate(stream, 1):
             if not line.strip():
                 continue
             try:
                 event = json.loads(line)
+                if (bundle.builder_version >= 29 and event.get("event") == "llm_request"
+                        and event.get("run_id") == bundle.run.get("run_id")):
+                    data = event.get("data")
+                    request = data.get("payload") if isinstance(data, dict) else None
+                    if isinstance(request, dict) and not data.get("truncated"):
+                        tools, messages = request.get("tools"), request.get("messages")
+                        if isinstance(tools, list) and tools and isinstance(messages, list):
+                            sizes = inventories.setdefault(len(messages) + len(tools), {})
+                            sizes.setdefault(len(tools), set()).add(_layout(messages, tools))
                 if event.get("event") != "llm_response":
                     continue
                 data = event["data"]
@@ -49,6 +91,8 @@ def check_responses(bundle, path):
                 matched += 1
             else:
                 missing.append(number)
+    if inventories:
+        _split_declarations(bundle.models, inventories)
     bundle.coverage["model_responses"] = {
         "file": path.relative_to(bundle.root).as_posix(), "matched": matched,
         "unmatched_lines": missing, "unverifiable_lines": unknown, "model_records": len(bundle.models),
