@@ -18,7 +18,7 @@ from agentbench.runtime.services import RuntimeServices
 def runtime_and_agent(tmp_path, monkeypatch):
     import agentbench.runtime.docker.runtime as module
     services = RuntimeServices(environ={})
-    runtime = services.create_docker_runtime(control=RunControl(), run_id="run-1")
+    runtime = services.create_docker_runtime(control=RunControl(), run_id="run-1", network_pool=None)
     runtime.cleanup_retry_seconds = 0
     config = SimpleNamespace(build_context=tmp_path, dockerfile=tmp_path / "Dockerfile",
                              agent_id="test-agent", environment={}, workdir="/app",
