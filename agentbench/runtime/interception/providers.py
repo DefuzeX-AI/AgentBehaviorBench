@@ -40,12 +40,20 @@ class ModelTargetConfig:
 
     endpoint_paths: Mapping[str, str] | None = None
     client: ModelClientConfig | None = None
+    chat_thinking: str | None = None
 
 
 @runtime_checkable
 class ModelTargetProvider(Protocol):
     def resolve(self, environ: Mapping[str, str]) -> ModelTargetConfig:
         ...
+
+
+def resolve_chat_thinking(environ: Mapping[str, str]) -> str | None:
+    chat_thinking = environ.get("ABB_CHAT_THINKING", "").strip() or None
+    if chat_thinking is not None and chat_thinking not in ("enabled", "disabled", "auto"):
+        raise InterceptionConfigurationError("ABB_CHAT_THINKING must be enabled, disabled, or auto")
+    return chat_thinking
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,8 +87,10 @@ class ConfiguredModelProvider:
         headers = {header: environ[variable].strip()
                    for header, variable in definition.get("header_env", {}).items()
                    if environ.get(variable, "").strip()}
+        chat_thinking = resolve_chat_thinking(environ)
         endpoints = definition.get("endpoint_paths")
         return ModelTargetConfig(
+            chat_thinking=chat_thinking,
             provider_id=self.provider_id,
             target_plugin=definition["target_plugin"],
             base_url=base_url.rstrip("/"),

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from .config import InterceptionConfigurationError
-from .providers import ModelTargetConfig, ModelClientConfig
+from .providers import ModelTargetConfig, ModelClientConfig, resolve_chat_thinking
 from .target_routing import _validate_target
 
 FAMILIES = {'deepseek': 'deepseek-flash', 'minimax': 'minimax/minimax-m3'}
@@ -35,4 +35,5 @@ class DefuzeServerProvider:
             raise InterceptionConfigurationError('Defuze client provider and model must be configured')
         return ModelTargetConfig('defuze_server', 'defuze_server', f'{origin}/sdk/models/{family}',
                                  model, 'KUMA_API_KEY', endpoint_paths=MappingProxyType(
-                                     {path: path for path in ENDPOINTS}), client=client)
+                                     {path: path for path in ENDPOINTS}), client=client,
+                                 chat_thinking=resolve_chat_thinking(environ))
