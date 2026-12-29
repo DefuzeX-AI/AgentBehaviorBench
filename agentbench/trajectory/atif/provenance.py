@@ -22,6 +22,10 @@ def snapshot(root):
     names.update(payload_paths(api.directory))
     for path in (api.directory / "request").glob("native-config-*.yaml"):
         names.add(path.relative_to(api.directory).as_posix())
+    # Client deliveries and turn values influence the same derivation as
+    # network and framework records and must participate in the freeze.
+    for folder in ("logs/client_responses", "request/turns"):
+        names.update(path.relative_to(api.directory).as_posix() for path in (api.directory / folder).glob("*.json"))
     result = {}
     for name in sorted(names):
         try:

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import select
 import stat
 import sys
@@ -151,8 +152,6 @@ class WorkspaceRecorder:
         redacted = False
         try:
             text = data.decode('utf-8')
-            for secret in self.secrets:
-                text = text.replace(secret, '[REDACTED]')
             safe = text.encode('utf-8')
             redacted = safe != data
             data = safe
@@ -290,3 +289,53 @@ class WorkspaceRecorder:
             self._manifest()
         finally:
             self.watcher.close()
+
+
+def baseline_files(archive, relative):
+    """Verified files that a recorded baseline holds at or under ``relative``.
+
+    Returns the directories and ``(name, blob path, size)`` for each file, with
+    names relative to the recorded workspace. A file whose content was left
+    out, redacted or altered since recording cannot stand in for the original.
+    """
+    archive = Path(archive)
+    try:
+        entries = json.loads((archive / 'baseline.json').read_text(encoding='utf-8'))['entries']
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError('No readable workspace baseline') from exc
+    prefix = '' if relative in ('', '.') else relative.rstrip('/') + '/'
+    directories, files = [], []
+    for name, entry in sorted(entries.items()):
+        if not (name == relative or name.startswith(prefix)):
+            continue
+        parts = name.split('/')
+        if name.startswith('/') or '\\' in name or any(part in ('', '.', '..') for part in parts):
+            raise ValueError(f'Unsafe recorded path: {name}')
+        if entry.get('type') == 'directory':
+            directories.append(name)
+            continue
+        digest = entry.get('blob')
+        if entry.get('type') != 'file' or entry.get('omitted') or entry.get('redacted') or not digest:
+            raise ValueError(f'Recorded content is not available: {name}')
+        blob = archive / 'blobs' / digest
+        if not re.fullmatch(r'[0-9a-f]{64}', digest) or not blob.is_file():
+            raise ValueError(f'Missing recorded content: {name}')
+        data = blob.read_bytes()
+        if len(data) != entry.get('size') or hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f'Recorded content changed after recording: {name}')
+        files.append((name, blob, len(data)))
+    return directories, files
+
+
+def restore_baseline(archive, relative, destination):
+    """Write the verified baseline files under ``relative`` into a new host folder."""
+    directories, files = baseline_files(archive, relative)
+    destination = Path(destination)
+    base = '' if relative in ('', '.') else relative.rstrip('/')
+    for name in directories:
+        (destination / name[len(base):].lstrip('/')).mkdir(parents=True, exist_ok=True)
+    for name, blob, _ in files:
+        target = destination / name[len(base):].lstrip('/') if name != relative else destination
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(blob.read_bytes())
+    return destination

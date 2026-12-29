@@ -22,7 +22,7 @@ def generate(instance, payload):
 
 def client(**overrides):
     return OpenRouterClient(replace(load_settings(), **overrides), {
-        "OPENROUTER_MODEL": "vendor/test-model", "OPENROUTER_API_KEY": "test-credential-never-log"})
+        "ABB_AGENT_RUN_MODEL": "vendor/test-model", "OPENROUTER_API_KEY": "test-credential-never-log"})
 
 
 def response(plan=None, finish_reason="stop"):
@@ -78,7 +78,7 @@ def test_truncated_model_output_is_not_saved_or_retried():
 
 
 def test_model_selection_does_not_fallback_silently():
-    env = {"OPENROUTER_MODEL": "run/model", "OPENROUTER_BUILD_MODEL": "build/model",
+    env = {"ABB_AGENT_RUN_MODEL": "run/model", "OPENROUTER_BUILD_MODEL": "build/model",
            "OPENROUTER_API_KEY": "test-only"}
     assert OpenRouterClient(load_settings(), env).target.model == "build/model"
     assert OpenRouterClient(load_settings(), env, model="explicit/model").target.model == "explicit/model"
@@ -86,7 +86,7 @@ def test_model_selection_does_not_fallback_silently():
 
 def test_client_refuses_base_url_credentials():
     with pytest.raises(BuildError, match="credentials"):
-        OpenRouterClient(load_settings(), {"OPENROUTER_MODEL": "v/m", "OPENROUTER_API_KEY": "test",
+        OpenRouterClient(load_settings(), {"ABB_AGENT_RUN_MODEL": "v/m", "OPENROUTER_API_KEY": "test",
                                           "OPENROUTER_BASE_URL": "https://user:pass@example.test/api"})
 
 
@@ -108,5 +108,5 @@ def test_package_install_after_copy_with_quoted_bounds_is_valid():
 
 def test_agent_model_override_does_not_change_builder_model():
     client = OpenRouterClient(load_settings(), {
-        "ABB_MODEL": "agent-model", "OPENROUTER_MODEL": "builder-model", "OPENROUTER_API_KEY": "test-only"})
+        "ABB_MODEL": "agent-model", "ABB_AGENT_RUN_MODEL": "builder-model", "OPENROUTER_API_KEY": "test-only"})
     assert client.target.model == "builder-model"

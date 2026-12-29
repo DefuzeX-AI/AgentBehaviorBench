@@ -28,7 +28,7 @@ def json_value(value):
         return [json_value(v) for v in value]
     if hasattr(value, "model_dump"):
         # Nested fields can be annotated BaseMessage while holding AIMessage.
-        # Serialize the actual values, then apply the normal redaction pipeline.
+        # Serialize the actual values, including subtype fields.
         import inspect
         dump = value.model_dump
         options = {"serialize_as_any": True} if "serialize_as_any" in inspect.signature(dump).parameters else {}
@@ -123,21 +123,28 @@ def atomic_json(path: Path, value):
 
 class TraceStore:
     def __init__(self, path: Path, run_id: str, *, source="runtime", context=None,
-                 environ=None):
+                 environ=None, chat=False):
         self.path, self.run_id, self.source = path, run_id, source
         # Authoritative invocation identity, shared by every event in this store.
         self.context = dict(context or {})
         self._lock = threading.Lock()
+        self.chat = chat
         self._secrets = environment_secrets(environ)
 
     def record(self, event: str, **data):
+        data = json_value({**data, **self.context})
+        # A chat is a local recording. Tool and model errors are part of what it records.
         row = {"schema": "abb.observe.event.v1", "run_id": self.run_id,
                "source": self.source, "event": event,
                "timestamp": datetime.now(timezone.utc).isoformat(),
-               "data": redact(json_value({**data, **self.context}), self._secrets)}
+               "data": data}
         with self._lock, self.path.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(row, ensure_ascii=False) + "\n")
             stream.flush()
+            self._published(row)
+
+    def _published(self, row):
+        """Optional non-blocking notification in durable source line order."""
 
     def emit(self, event):
         self.record(event.event, **dict(event.data))

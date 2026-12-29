@@ -77,10 +77,10 @@ class FileAttemptArtifacts:
         self.files.save(relative, value)
 
     def append_event(self, value):
-        from agentbench.observe.store import redact, json_value
+        from agentbench.observe.store import json_value
         path = child(self.directory, 'events.jsonl')
         with self.lock, path.open('a', encoding='utf-8') as stream:
-            stream.write(json.dumps(redact(json_value(value), self.files.secrets), ensure_ascii=False) + '\n')
+            stream.write(json.dumps(json_value(value), ensure_ascii=False) + '\n')
             stream.flush()
 
     def private_directory(self, name):

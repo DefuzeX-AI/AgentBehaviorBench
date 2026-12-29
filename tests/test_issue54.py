@@ -40,7 +40,7 @@ def test_every_harvesting_site_uses_the_one_rule(tmp_path):
     from agentbench.harness.session.plan import environment_secrets as plan_secrets
     from agentbench.sdk.common.artifacts import Artifacts
     environ = {'DEFUZEX_API_KEY': 'dfx_abcdefghijklmnopqrstuvwxyz', 'GOG_KEYRING_BACKEND': 'file',
-               'MAX_TOKENS': '4096', 'OPENROUTER_MODEL': 'deepseek-chat'}
+               'MAX_TOKENS': '4096', 'ABB_AGENT_RUN_MODEL': 'deepseek-chat'}
     expected = ('dfx_abcdefghijklmnopqrstuvwxyz',)
     assert environment_secrets(environ) == expected
     assert _environment_secrets(environ) == expected

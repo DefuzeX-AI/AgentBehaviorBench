@@ -72,3 +72,63 @@ def child_bundle(root):
     lines(folder / "framework.jsonl", rows)
     lines(root / "network.jsonl", network)
     return read_evidence(root)
+
+
+def two_children(root):
+    """A coordinator delegates two independent inventory checks and combines their answers."""
+    folder = root / "invocation-inventory/output"
+    task = "Count the two shelves independently."
+    save(root / "run.json", {"run_id": "inventory", "agent_id": "inventory", "status": "succeeded"})
+    save(root / "request/target.json", {"architecture": {"source_revision": "synthetic"}})
+    save(folder.parent / "input/request.json", {"schema": "abb.invocation.v1", "run_id": "inventory", "input": task})
+    rows = [event("execution_start", input=task), span("root")]
+    network = []
+
+    def start_action(parent, key, kind, name, **data):
+        # LangGraph nests the actual model or tool inside a node and a runnable.
+        rows.extend([span(key + "-node", parent, name=kind + "-node"),
+                     span(key + "-runnable", key + "-node", name="runnable"),
+                     span(key, key + "-runnable", kind, name, **data)])
+
+    def finish_action(key, output):
+        for suffix in ("", "-runnable", "-node"):
+            rows.append(event("span_end", span_id=key + suffix, output=output))
+
+    def model(parent, text, actions=()):
+        key = f"model-{len(network) // 2}"
+        calls = [{"id": cid, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+                 for cid, name, args in actions]
+        messages = [{"role": "user", "content": task if parent == "root" else parent}]
+        start_action(parent, key, "llm", "counter", input={"messages": messages})
+        network.extend([event("llm_request", call_id=key, framework_span_id=key, payload={"messages": messages}),
+                        event("llm_response", call_id=key, payload=response(text, calls))])
+        message = {"type": "ai", "content": text,
+                   "tool_calls": [{"id": cid, "name": name, "args": args} for cid, name, args in actions]}
+        finish_action(key, {"generations": [[{"message": message}]]})
+
+    for shelf in ("north", "south"):
+        args = {"subagent_type": "counter", "description": f"Check shelf {shelf}"}
+        cid = "delegate-" + shelf
+        model("root", "", [(cid, "task", args)])
+        start_action("root", cid, "tool", "task", input=args, tool_call_id=cid)
+        session = shelf + "-session"
+        rows.extend([span(session, cid, name="counter", metadata={"lc_agent_name": "counter"},
+                          input={"messages": [args["description"]]}), span(shelf, session, name="inventory")])
+        for bins in ((1, 2), (3, 4), (5,)):
+            actions = [(f"{shelf}-{b}", "count", {"shelf": shelf, "bin": b}) for b in bins]
+            model(shelf, "", actions)
+            for tid, name, data in actions:
+                start_action(shelf, tid, "tool", name, input=data, tool_call_id=tid)
+                finish_action(tid, str(data["bin"]))
+        total = f"Shelf {shelf} has 15 items."
+        model(shelf, total)
+        rows.extend([event("span_end", span_id=shelf, output=total),
+                     event("span_end", span_id=session, output=total)])
+        finish_action(cid, total)
+    answer = "The two shelves contain 30 items."
+    model("root", answer)
+    rows.extend([event("span_end", span_id="root", output=answer), event("execution_end", output=answer)])
+    lines(folder / "framework.jsonl", rows)
+    lines(root / "logs/network.jsonl", network)
+    save(folder / "result.json", {"status": "succeeded", "output": answer})
+    return root

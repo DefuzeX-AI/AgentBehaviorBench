@@ -94,4 +94,4 @@ résultats enregistrés conservent leur configuration. `run` valide toutes les e
 avant de sélectionner les Agents activés et prêts : des fichiers d’intégration
 manquants, même pour un Agent désactivé, peuvent empêcher le chargement du registre.
 Conserver des chemins valides, des identifiants uniques et les fichiers requis.
-Voir aussi les [Agents intégrés](Agents.fr.md).
+Voir aussi les [Agents intégrés](https://agentbehaviorbench.com).

@@ -48,7 +48,7 @@ def public_configuration(value, secrets=()):
         return clean
     if isinstance(value, list):
         return [public_configuration(item, secrets) for item in value]
-    return redact(value, secrets)
+    return value
 
 
 def digest_json(value):
@@ -96,7 +96,7 @@ def registration_record(agent):
 
 def build_plan(suite_id, registrations, *, configuration=None, secrets=(), result_log_path=None,
                origin_suite_id=None):
-    agents = redact([registration_record(agent) for agent in registrations], secrets)
+    agents = [registration_record(agent) for agent in registrations]
     if not agents or len({agent['agent_id'] for agent in agents}) != len(agents):
         raise ValueError('Suite plan requires distinct selected Agents')
     if any(type(agent['case_count']) is not int or agent['case_count'] < 1 for agent in agents):

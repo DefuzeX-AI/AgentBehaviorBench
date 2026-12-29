@@ -15,7 +15,7 @@ from agentbench.runtime.interception.config import InterceptionConfigurationErro
 
 
 def test_default_target_handles_text_and_images_without_a_routing_file(tmp_path):
-    env = dict(OPENROUTER_MODEL='selected-model', OPENROUTER_API_KEY='test-secret')
+    env = dict(ABB_AGENT_RUN_MODEL='selected-model', OPENROUTER_API_KEY='test-secret')
     plan = resolve_target_routing(env)
     assert not plan.explicit
     assert plan.targets['default'].model == 'selected-model'

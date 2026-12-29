@@ -92,4 +92,4 @@ results keep their recorded configuration. `run` loads and validates every regis
 entry before selecting enabled, ready Agents, so a disabled entry with missing
 integration files can still prevent the registry from loading. Keep paths valid,
 identifiers unique, and required integration files in place. For an overview of
-the registered sources, see [Included Agents](Agents.md).
+the registered sources, see [Included Agents](https://agentbehaviorbench.com).

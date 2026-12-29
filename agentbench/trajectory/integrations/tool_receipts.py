@@ -69,31 +69,86 @@ def panwatch_sse(events, call, result, until):
     return [first, last], {"ended_at": end["observed_at"], "reported_duration_ms": end.get("duration_ms")}
 
 
-_LOG = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3} - +INFO - \[default\] (.*)$")
+_LOG = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3} - +(INFO|WARNING) - \[default\] (.*)$")
 
 
-def webqa_browser(events, call, result, until):
+def _webqa_declared(wire, name):
+    """Use this request's inventory. Older recordings may have no inventory."""
+    if not isinstance(name, str) or not name:
+        return False
+    tools = wire["input"].get("tools")
+    if tools is None:
+        return True
+    return isinstance(tools, list) and any(
+        isinstance(tool, dict) and isinstance(tool.get("function"), dict)
+        and tool["function"].get("name") == name for tool in tools)
+
+
+def _webqa_arguments(call, preview, legacy):
+    if not legacy and preview.endswith("…"):
+        # flash/runner.py logs the first 200 characters of sorted JSON. The
+        # receiving request must still contain the entire original call.
+        full = json.dumps(call["arguments"], ensure_ascii=False, sort_keys=True)
+        return len(full) > 200 and preview == full[:200] + "…"
+    return same(_object(preview), call["arguments"])
+
+
+def _webqa_compacted(cid, previous, value):
+    """Recognize only the runner's transformations of an already matched result."""
+    if not isinstance(previous, str) or not isinstance(value, str):
+        return False
+    if value == previous or value == f"[snapshot removed to save context, was ~{len(previous)} chars]":
+        return True
+    if value.startswith(previous + "\n[screenshot image removed after consumption,"):
+        images = re.findall(r"\[image: ([^,]+), (\d+) base64 chars — not inlined\]", previous)
+        fields = [f"image_{i}_media_type={mime} image_{i}_base64_chars={size}"
+                  for i, (mime, size) in enumerate(images, 1)]
+        marker = ", ".join(["screenshot image removed after consumption", f"tool_use_id={cid}", *fields])
+        return bool(images) and value == previous + "\n[" + marker + "]"
+    return value == re.sub(r"(?:\n|^)##\s*Latest page snapshot\n.*",
+                           "\n[inline snapshot removed to save context]", previous, flags=re.DOTALL)
+
+
+def webqa_browser(events, call, result, until, *, wire, legacy=False):
     name = call["name"]
-    if name not in ("mcp__browser__new_page", "mcp__browser__take_snapshot", "mcp__browser__take_screenshot"):
+    if not isinstance(result, str) or not result:
         return
+    if not legacy and (not _webqa_declared(wire, name) or result.lstrip().startswith(
+            ("[snapshot removed to save context,", "[inline snapshot removed to save context]"))):
+        return
+    prefix, success, error = f"tool_call: {name} ", f"tool_result [{name}]: ", f"tool_error [{name}]: "
     reports = []
     for event in events:
         if event["event"] != "stderr" or _time(event) >= until or not isinstance(event["data"].get("text"), str):
             continue
         for line in event["data"].get("text", "").splitlines():
             match = _LOG.fullmatch(re.sub(r"\x1b\[[0-9;]*m", "", line))
-            if match and match[1].startswith((f"tool_call: {name} ", f"tool_result [{name}]: ")):
-                reports.append((match[1], event))
-    if len(reports) != 2 or not isinstance(result, str) or not result:
+            if match and ((match[1] == "INFO" and match[2].startswith((prefix, success)))
+                          or (not legacy and match[1] == "WARNING" and match[2].startswith(error))):
+                reports.append((match[2], event))
+    # WebQA logs calls serially without IDs. Require an unambiguous pair
+    # in both the emitted batch and the log, even for repeated tool names.
+    if len(reports) % 2 or (legacy and len(reports) != 2):
         return
-    (start, first), (end, last) = reports
-    prefix = f"tool_call: {name} "
-    # flash/runner.py logs only the first 300 characters. Keep the entire
-    # result from the request and cite that request separately.
-    if (_time(first) > _time(last) or not start.startswith(prefix) or not same(_object(start[len(prefix):]), call["arguments"])
-            or end != f"tool_result [{name}]: " + result[:300].replace("\n", " ")):
+    pairs = []
+    for (start, first), (end, last) in zip(reports[::2], reports[1::2]):
+        if not start.startswith(prefix) or not end.startswith((success, error)) or _time(first) > _time(last):
+            return
+        preview = start[len(prefix):]
+        if _webqa_arguments(call, preview, legacy):
+            pairs.append((first, last, preview, end))
+    if len(pairs) != 1:
         return
+    first, last, preview, end = pairs[0]
+    if not legacy and sum(_webqa_arguments(c, preview, False)
+                          for c in _emissions(wire) if c.get("name") == name) != 1:
+        return
+    # runner.py logs previews. Only the next request supplies the complete text.
     extra = {}
+    if end.startswith(error) and end == error + result[:200].split("\n", 1)[0]:
+        extra["execution_status"] = "error"
+    elif end != success + result[:300].replace("\n", " "):
+        return
     if name == "mcp__browser__take_screenshot":
         # flash/core/engine.py sets these defaults after logging the model arguments.
         args = {"format": "jpeg", "quality": 55, **call["arguments"]}
@@ -117,11 +172,14 @@ def _history(network):
     return results
 
 
-def _receipt(decoder, events, session, call, wire, following, history):
+def _receipt(decoder, events, session, call, wire, following, history, webqa):
     if not history or history[0][0] is not following or sum(r is following for r, _, _ in history) != 1:
         return
     result = history[0][1][history[0][2]].get("content")
-    matched = decoder(events, call, result, _time(following))
+    if decoder is webqa_browser:
+        matched = decoder(events, call, result, _time(following), wire=wire, legacy=not webqa)
+    else:
+        matched = decoder(events, call, result, _time(following))
     if not matched:
         return
     reports, extra = matched
@@ -129,10 +187,15 @@ def _receipt(decoder, events, session, call, wire, following, history):
     if (len({r["id"] for r, _, _ in history}) != len(history)
             or wire["evidence"][-1]["line"] >= following["evidence"][0]["line"]):
         return
-    if any(r["raw_request"].get("truncated") or not compatible(wire, r)
-           or not same(messages[pos].get("content"), result) or not history_matches(messages, pos, effective, strict=True)
-           for r, messages, pos in history):
-        return
+    previous = result
+    for r, messages, pos in history:
+        if (r["raw_request"].get("truncated") or not compatible(wire, r)
+                or not history_matches(messages, pos, effective, strict=True)):
+            return
+        value = messages[pos].get("content")
+        if not same(value, result) and not (webqa and _webqa_compacted(call["id"], previous, value)):
+            return
+        previous = value
     first, last = reports[0], reports[-1]
     data = first["data"]
     refs = [ref for e in reports for ref in e["evidence"]]
@@ -152,11 +215,12 @@ def _receipt(decoder, events, session, call, wire, following, history):
             **({"wire_terminal_failure": failure} if failure else {}), **extra}
 
 
-def execution_decoder(agent_id, network, native):
+def execution_decoder(agent_id, network, native, *, version, live=False):
     decoder = REPORTS[agent_id]
+    webqa = decoder is webqa_browser and version >= 35
 
     def executions(models, tools):
-        windows, _ = prompt_windows(network, native)
+        windows, _ = prompt_windows(network, native, allow_open=live and webqa)
         history = _history(network)
         existing = {t.get("tool_call_id") for t in tools}
         request_ids = Counter(m.get("call_id") for m in network)
@@ -179,16 +243,20 @@ def execution_decoder(agent_id, network, native):
                 events = [e for e in scoped if _time(wire) < _time(e)]
                 for call in calls:
                     cid = call.get("id")
+                    # Preserve reproducible exports when an old builder is explicitly requested.
+                    if version < 35 and decoder is webqa_browser and call.get("name") not in (
+                            "mcp__browser__new_page", "mcp__browser__take_snapshot", "mcp__browser__take_screenshot"):
+                        continue
                     if (not cid or cid in existing or counts[cid] != 1 or len(owners[cid]) != 1
                             or not isinstance(call.get("arguments"), dict)
-                            or sum(c.get("name") == call.get("name") for c in calls) > 1):
+                            or (not webqa and sum(c.get("name") == call.get("name") for c in calls) > 1)):
                         continue
                     owner, emitted = owners[cid][0]
                     if (owner.get("call_id") != wire["call_id"] or not same(call, emitted)
                             or not compatible(owner, wire) or not compatible(owner, {"native_session_id": session,
                                 "input_id": scope[0], "invocation_id": scope[1]})):
                         continue
-                    receipt = _receipt(decoder, events, session, call, wire, following, history[cid])
+                    receipt = _receipt(decoder, events, session, call, wire, following, history[cid], webqa)
                     if receipt:
                         found.append(receipt)
         return found

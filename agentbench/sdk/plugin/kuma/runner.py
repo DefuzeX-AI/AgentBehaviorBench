@@ -5,7 +5,6 @@ These history/state/extension semantics belong to KUMA, not the SDK contract.
 from agentbench.observe.timing import span, timed
 from agentbench.sdk.common.artifacts import Artifacts, plain
 from agentbench.observe.store import TraceStore
-from agentbench.observe.result import sanitize_result
 from .error_artifacts import exception_record
 from agentbench.sdk.integration.dialogue import drive_run as drive_sdk_run, submit_result, judge_run
 
@@ -61,9 +60,6 @@ async def drive_run(run, invoke, directory, *, provider, repo_path=None, file_ev
             result = await invoke(payload, directory / relative, provider)
             if operation is not None:
                 operation.status = result['status']
-        # Artifacts.save sanitizes only its serialized copy. The same safe
-        # value must cross the SDK submission boundary, including custom callers.
-        result, _ = sanitize_result(result, files.secrets)
         files.save(f'{relative}/result.json', result)
         trace.record('agent_returned', input_id=item.input_id, case_id=run.case_id,
                      artifact=f'{relative}/result.json')

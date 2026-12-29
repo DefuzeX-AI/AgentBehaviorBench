@@ -1,5 +1,4 @@
 """Bounded snapshots from client callbacks and an explicitly supported extension."""
-from agentbench.observe.store import redact
 from .contracts import MAX_TERMINALS, bounded_output, exit_status
 
 
@@ -30,7 +29,7 @@ class TerminalSnapshots:
         if value is None:
             return
         if isinstance(data.get('output'), str):
-            output, truncated = bounded_output(redact(data['output'], self.secrets))
+            output, truncated = bounded_output(data['output'])
             value.update(output=output, truncated=bool(data.get('truncated')) or truncated)
             if truncated:
                 value['evidence_truncated'] = True
@@ -59,7 +58,7 @@ class MetaTerminalOutput(TerminalSnapshots):
         if isinstance(chunk, dict) and isinstance(chunk.get('data'), str):
             value = self.entry(chunk.get('terminal_id'))
             if value is not None:
-                output, truncated = bounded_output(redact(value.get('output', '') + chunk['data'], self.secrets))
+                output, truncated = bounded_output(value.get('output', '') + chunk['data'])
                 value.update(output=output, truncated=value.get('truncated', False) or truncated)
                 if truncated:
                     value['evidence_truncated'] = True

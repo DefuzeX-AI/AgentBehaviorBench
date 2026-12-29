@@ -108,7 +108,57 @@ def mistral_vibe(name, args, update, history):
     return same(projected, update.get("rawInput"))
 
 
+def docker_agent(name, args, update, history):
+    # pkg/acp/tool_lifecycle.go assigns a fresh ID. The display title can be
+    # localized or shortened. Only raw arguments and a terminal result count.
+    output = update.get("rawOutput")
+    return (update.get("name") in (None, name) and same(args, update.get("rawInput"))
+            and isinstance(output, dict) and isinstance(output.get("content"), str))
+
+
+def _docker_execution(call, update, tools, session, data):
+    """Require a unique native receipt for the emitted ID, even in an open prompt."""
+    matches = [t for t in tools if t.get("tool_call_id") == call["id"]]
+    if len(matches) != 1:
+        return None
+    tool, = matches
+    if (compatible(tool, {**data, "native_session_id": session})
+            and tool.get("source") == "agent_native" and not tool.get("nested_under_span")
+            and tool.get("tool_name") == call["name"]
+            and same(tool.get("input_arguments"), call["arguments"])
+            and tool.get("outputs") == update["rawOutput"]["content"]):
+        return tool
+
+
+def _corroborated_failure(tool, events, model, following, call):
+    """Confirm a failed operation in an otherwise successful native span.
+
+    A consumer can send the exact receipt before the ACP terminal update
+    arrives. Require overlap with the running phase, never just approval.
+    """
+    if (tool.get("execution_status") != "succeeded" or not tool["outputs"].strip()
+            or not following or not following.get("evidence")
+            or not compatible(tool, model) or not compatible(tool, following)
+            or not compatible(model, following) or call["id"] in (model.get("ambiguous_tool_ids") or [])):
+        return False
+    running = None
+    for event in events[:-1]:
+        status = event["data"]["update"].get("status")
+        if status == "in_progress" and running is None:
+            running = _time(event)
+        elif status == "pending" and running is not None:
+            return False
+    start = clock(tool.get("started_at"))
+    end = clock(tool.get("ended_at"))
+    if not start or not end or running is None:
+        return False
+    return (_time(model) < start["unix_nano"]
+            and max(start["unix_nano"], running) < min(end["unix_nano"], _time(events[-1]))
+            and end["unix_nano"] <= _time(following))
+
+
 PROJECTIONS = {
+    "docker-agent": docker_agent,
     "hermes-agent": hermes,
     "dirac": dirac,
     "opencrabs": opencrabs,
@@ -137,6 +187,11 @@ def _report(events, project):
         return None
     if project is dirac:
         return {**updates[-1], "start": updates[0]}
+    if project is docker_agent and updates[-1].get("rawOutput") is None:
+        return None
+    stable = ("rawInput", "title", "_meta")
+    if project is docker_agent:
+        stable += ("name", "rawOutput")
     merged = {}
     for update in updates:
         for key, value in update.items():
@@ -145,7 +200,7 @@ def _report(events, project):
             if (project is fast_agent and key == "title" and merged.get(key) == "write_text_file"
                     and isinstance(value, str) and re.fullmatch(r"write_text_file \(streaming: [0-9]+\)", value)):
                 continue
-            if key in ("rawInput", "title", "_meta") and key in merged and not same(merged[key], value):
+            if key in stable and key in merged and not same(merged[key], value):
                 return None
             merged[key] = value
     if merged.get("rawOutput") is None and not merged.get("content"):
@@ -157,7 +212,7 @@ def _report(events, project):
     return merged
 
 
-def _history(following, call, project):
+def _history(following, call, project, *, expected_body=None):
     """True for corroboration, False for no witness, None for a contradiction."""
     if not following or following["raw_request"].get("truncated"):
         return False
@@ -168,7 +223,9 @@ def _history(following, call, project):
                and m.get("tool_call_id") == call["id"]]
     if not results:
         return False
-    return True if len(results) == 1 and history_matches(messages, results[0], call) else None
+    if len(results) != 1 or (expected_body is not None and messages[results[0]].get("content") != expected_body):
+        return None
+    return True if history_matches(messages, results[0], call, strict=expected_body is not None) else None
 
 
 def _emissions(model):
@@ -211,7 +268,7 @@ def _approval(permissions, start, end, session, update, project):
             return event
 
 
-def prompt_windows(network, native):
+def prompt_windows(network, native, *, allow_open=False):
     """Index requests by their recorded ACP prompt, never by file or agent order."""
     starts, ends, permissions = defaultdict(list), defaultdict(list), defaultdict(list)
     for event in native:
@@ -223,12 +280,16 @@ def prompt_windows(network, native):
             permissions[_scope(event)].append(event)
     requests = sorted(network, key=lambda m: _time(m) or 0)
     windows = {}
+    # A live prefix ends at the last available event. No synthetic prompt
+    # completion is added. A later witness can invalidate a provisional link.
+    horizon = max((_time(e) or 0 for e in (*requests, *native)), default=0) if allow_open else None
     for scope, rows in starts.items():
-        if not all(scope) or len(rows) != 1 or len(ends[scope]) != 1:
+        if not all(scope) or len(rows) != 1 or len(ends[scope]) > 1:
             continue
-        start, end = _time(rows[0]), _time(ends[scope][0])
+        finish = ends[scope][0] if ends[scope] else None
+        start, end = _time(rows[0]), _time(finish) if finish else horizon
         session = rows[0]["data"].get("session_id")
-        if not start or not end or not session or ends[scope][0]["data"].get("session_id", session) != session:
+        if not start or not end or not session or (finish and finish["data"].get("session_id", session) != session):
             continue
         if any(k != scope and any((_time(e) or 0) <= end for e in starts[k])
                and (not ends[k] or any((_time(e) or end) >= start for e in ends[k])) for k in starts):
@@ -239,8 +300,8 @@ def prompt_windows(network, native):
     return windows, permissions
 
 
-def receipt_decoder(network, native, project, witnesses):
-    windows, permissions = prompt_windows(network, native)
+def receipt_decoder(network, native, project, witnesses, *, tools=(), live=False, verified_failures=None):
+    windows, permissions = prompt_windows(network, native, allow_open=live and project is docker_agent)
 
     def candidates(events):
         if not events or _scope(events[0]) not in windows:
@@ -283,7 +344,20 @@ def receipt_decoder(network, native, project, witnesses):
         if len(matches) != 1 or not isinstance(matches[0].get("id"), str) or not matches[0]["id"]:
             return set()
         call = matches[0]
-        confirmed = _history(following, call, project)
+        expected_body = None
+        if project is docker_agent:
+            tool = _docker_execution(call, update, tools, session, events[0]["data"])
+            if tool is None:
+                return set()
+            status = "error" if update["status"] == "failed" else "succeeded"
+            if tool.get("execution_status") != status:
+                if (verified_failures is None or status != "error"
+                        or not _corroborated_failure(tool, events, model, following, call)):
+                    return set()
+                expected_body = tool["outputs"]
+        confirmed = _history(following, call, project, expected_body=expected_body)
+        if expected_body is not None and not confirmed:
+            return set()
         if confirmed is None or (not confirmed and not project(call["name"], call["arguments"], update, False)):
             return set()
         if following and times[-1] >= _time(following) and not confirmed:
@@ -293,6 +367,8 @@ def receipt_decoder(network, native, project, witnesses):
             if not compatible(following, {**events[0]["data"], "native_session_id": session}):
                 return set()
             refs.extend(following.get("evidence", [])[:1])
+        if expected_body is not None:
+            verified_failures.add((session, update["toolCallId"]))
         witnesses[session, update["toolCallId"]] = refs
         return {call["id"]}
 

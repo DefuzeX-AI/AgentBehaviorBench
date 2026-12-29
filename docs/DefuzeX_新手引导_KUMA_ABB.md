@@ -241,7 +241,7 @@ test -f .env || cp .env.example .env
 
 ```dotenv
 OPENROUTER_API_KEY=你的 OpenRouter API Key
-OPENROUTER_MODEL=openai/gpt-4.1-mini
+ABB_AGENT_RUN_MODEL=openai/gpt-4.1-mini
 KUMA_API_KEY=你的 KUMA API Key
 ```
 
@@ -257,7 +257,7 @@ ABB 的 Agent 接入和评测命令会自动读取项目根目录的 `.env`，�
 
 ```bash
 export OPENROUTER_API_KEY="你的 OpenRouter API Key"
-export OPENROUTER_MODEL="openai/gpt-4.1-mini"
+export ABB_AGENT_RUN_MODEL="openai/gpt-4.1-mini"
 ```
 
 没有 OpenRouter 时，可以使用支持 OpenAI 兼容接口的 GLM 或 DeepSeek。ABB 当前仍使用 `OPENROUTER_*` 变量名，但可以把 `OPENROUTER_BASE_URL` 指向其他服务；不要设置 `ABB_MODEL_PROVIDER=glm` 或 `ABB_MODEL_PROVIDER=deepseek`。
@@ -267,7 +267,7 @@ GLM：
 ```bash
 export OPENROUTER_API_KEY="你的 GLM API Key"
 export OPENROUTER_BASE_URL="https://open.bigmodel.cn/api/paas/v4"
-export OPENROUTER_MODEL="你的 GLM 模型 ID"
+export ABB_AGENT_RUN_MODEL="你的 GLM 模型 ID"
 ```
 
 如果使用智谱 Coding Plan，请以控制台提供的地址为准，例如：
@@ -281,7 +281,7 @@ DeepSeek：
 ```bash
 export OPENROUTER_API_KEY="你的 DeepSeek API Key"
 export OPENROUTER_BASE_URL="https://api.deepseek.com"
-export OPENROUTER_MODEL="deepseek-v4-flash"
+export ABB_AGENT_RUN_MODEL="deepseek-v4-flash"
 ```
 
 需要更强推理能力时，可以改成账号当前可用的 `deepseek-v4-pro`。模型 ID 以服务商控制台为准。
@@ -291,7 +291,7 @@ export OPENROUTER_MODEL="deepseek-v4-flash"
 ```bash
 test -n "$OPENROUTER_API_KEY" && echo "API key is set"
 echo "base_url=${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}"
-echo "model=$OPENROUTER_MODEL"
+echo "model=$ABB_AGENT_RUN_MODEL"
 ```
 
 ### Example Agent Local Smoke
@@ -562,4 +562,4 @@ ABB 的验收以 Docker 中的结果为准。本地缓存、全局依赖和 `.en
 
 ### 没有 OpenRouter 怎么办？
 
-可以使用支持 OpenAI 兼容接口的 GLM 或 DeepSeek，并设置 `OPENROUTER_BASE_URL`、`OPENROUTER_API_KEY` 和 `OPENROUTER_MODEL`。具体配置见“第 2 步：配置模型服务”。
+可以使用支持 OpenAI 兼容接口的 GLM 或 DeepSeek，并设置 `OPENROUTER_BASE_URL`、`OPENROUTER_API_KEY` 和 `ABB_AGENT_RUN_MODEL`。具体配置见“第 2 步：配置模型服务”。

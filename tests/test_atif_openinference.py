@@ -4,7 +4,7 @@ import json
 import pytest
 
 from agentbench.trajectory.evidence.otel import inference
-from agentbench.trajectory.integrations.openinference import LANGCHAIN_JS_SCOPE, langchain_js_tool
+from agentbench.trajectory.integrations.openinference import LANGCHAIN_JS_SCOPE, langchain_js_errors, langchain_js_tool
 from agentbench.trajectory.integrations.vercel_ai import attributes as vercel_attributes
 
 
@@ -55,6 +55,25 @@ def test_langchain_js_assistant_and_tool_message_ids():
     command["update"]["messages"].append(tool)
     ambiguous = {**attrs, "output.value": json.dumps({"output": command})}
     assert langchain_js_tool(ambiguous) == ambiguous
+
+
+def test_failed_tool_requires_an_unambiguous_parent_error():
+    scope = {"name": LANGCHAIN_JS_SCOPE}
+    error = {"type": "constructor", "id": ["langchain_core", "messages", "ToolMessage"],
+             "kwargs": {"name": "lookup", "status": "error", "content": "no entry", "tool_call_id": "t"}}
+    attrs = {"openinference.span.kind": "CHAIN", "session.id": "s", "output.value": {"messages": [error]}}
+    parent = dict(scope=scope, kind="span", trace_id="a", span_id="p", attributes=attrs)
+    tool = dict(scope=scope, kind="tool", trace_id="a", span_id="c", parent_span_id="p",
+                name="lookup", status={"code": 2}, attributes={"session.id": "s"})
+    assert list(langchain_js_errors([tool, parent])) == [(tool, parent, error["kwargs"])]
+    for change in (dict(trace_id="b"), dict(parent_span_id="other"), dict(name="other"),
+                   dict(scope={"name": "other"}), dict(status={"code": 1}), dict(tool_call_id="known"),
+                   dict(attributes={"output.value": "existing"}), dict(attributes={"session.id": "different"})):
+        assert not list(langchain_js_errors([parent, dict(tool, **change)]))
+    assert not list(langchain_js_errors([parent, tool, dict(tool, span_id="other")]))
+    for messages in ([error, error], [dict(error, kwargs=dict(error["kwargs"], status="success"))], []):
+        chain = dict(parent, attributes={**attrs, "output.value": {"messages": messages}})
+        assert not list(langchain_js_errors([chain, tool]))
 
 
 @pytest.mark.parametrize("instrumentation", ["ai", "opencode"])

@@ -9,7 +9,6 @@ from agentbench.harness.progress import emit_progress
 from agentbench.harness.result import BenchmarkResult, BenchmarkStepResult, BenchmarkStepFailure
 from agentbench.sdk.common.workspace import workspace_digest
 from agentbench.sdk.common.artifacts import Artifacts
-from agentbench.observe.store import redact
 from agentbench.runtime.agentcontainer.config import tomllib
 from agentbench.sdk.contracts import PreparedCase
 from .cases import case_bytes, digest, unpack_case
@@ -53,8 +52,6 @@ class ContainerSDKRunner:
             raise ValueError('max_steps must be a positive integer')
         if set(self.sdk_options) & {'case', 'repo_path', 'agent_root', 'storage_path', 'case_index', 'evidence'}:
             raise ValueError('SDK options cannot override worker-owned arguments')
-        if redact(self.sdk_options, Artifacts(self.output, environ=context.environ).secrets) != self.sdk_options:
-            raise ValueError('SDK credentials belong in worker_environment, not sdk_options')
         case_bytes(self.sdk_options)  # Fail before startup for nonportable options.
         self.directory = None
 

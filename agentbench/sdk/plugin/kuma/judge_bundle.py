@@ -11,8 +11,7 @@ def save_context(files, run, case, *, upload_diff=False):
     """Publish a small Judge context referencing already committed step records."""
     import hashlib
     import json
-    from agentbench.observe.store import redact
-    value = redact(export_context(run, case, upload_diff=upload_diff), files.secrets)
+    value = export_context(run, case, upload_diff=upload_diff)
 
     def reference(relative, expected):
         raw = (files.directory / relative).read_bytes()

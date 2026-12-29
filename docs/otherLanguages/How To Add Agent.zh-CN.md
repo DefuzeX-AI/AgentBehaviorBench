@@ -26,7 +26,7 @@ docker info
 ```dotenv
 KUMA_API_KEY=
 OPENROUTER_API_KEY=
-OPENROUTER_MODEL=openai/gpt-4.1-mini
+ABB_AGENT_RUN_MODEL=openai/gpt-4.1-mini
 # Optional separate generation model:
 # OPENROUTER_BUILD_MODEL=
 ```

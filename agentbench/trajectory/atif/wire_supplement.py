@@ -2,7 +2,6 @@
 from collections import Counter
 import json
 
-from agentbench.observe.store import redact
 from agentbench.observe.tool_links import compatible
 from agentbench.trajectory.content import model_output
 from .model_context import delta, visible
@@ -77,5 +76,5 @@ def wire_supplement(bundle, tool_sets=None, failed_requests=None):
             pairs.append({**entry, "owner": "unknown",
                           "model_input_delta": list(delta(payload, seen)),
                           "message": visible(output.get("text")),
-                          "tool_calls": redact(output.get("tool_calls") or [])})
+                          "tool_calls": output.get("tool_calls") or []})
     return pairs

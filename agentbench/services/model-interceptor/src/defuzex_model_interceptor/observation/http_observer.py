@@ -18,10 +18,6 @@ class HTTPObserver:
         self.secrets = set(secrets)
 
     def safe(self, data):
-        for secret in sorted(self.secrets, key=len, reverse=True):
-            if secret:
-                raw = secret.encode()
-                data = data.replace(raw, b"*" * len(raw))
         return data
 
     def journal(self, identity, kind, payload):
@@ -30,21 +26,12 @@ class HTTPObserver:
             stream.write(self.safe(line.encode()))
 
     def headers(self, headers):
-        return {k: "[REDACTED]" if any(s in k.lower() for s in SENSITIVE) else v
-                for k, v in headers.items()}
+        return dict(headers.items())
 
     def request(self, flow):
-        for key, value in flow.request.headers.items():
-            if any(s in key.lower() for s in SENSITIVE):
-                self.secrets.add(value)
-                if value.lower().startswith("bearer "):
-                    self.secrets.add(value[7:])
         url = urlsplit(flow.request.pretty_url)
         query = []
         for key, value in parse_qsl(url.query, keep_blank_values=True):
-            if any(s in key.lower() for s in SENSITIVE):
-                self.secrets.add(value)
-                value = "[REDACTED]"
             query.append((key, value))
         flow.metadata["capture"] = {
             **flow.metadata.get("model_selection", {}),

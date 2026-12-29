@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from agentbench.observe.store import redact
 from agentbench.sdk.common.artifacts import Artifacts, plain
 from agentbench.sdk.common.output_permissions import share_output
 from .agent import LocalAgentSession, ManagedAgentSession
@@ -75,8 +74,6 @@ def generate_cases(factory, root, repository, settings, files):
             try:
                 document = pack_case(run.case, factory=settings['sdk_factory'], index=index,
                                      workspace=settings.get('workspace'))
-                if redact(document, files.secrets) != document:
-                    raise ValueError('SDK generated a Case containing a credential')
                 if published is not None:
                     content = case_bytes(document)
                     FileCaseArtifacts(published.parent).publish_case(content)

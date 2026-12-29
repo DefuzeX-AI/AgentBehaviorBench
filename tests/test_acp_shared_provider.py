@@ -23,7 +23,7 @@ from agentbench.runtime.interception.native_model import (
 )
 
 PROVIDERS = (
-    ('openrouter', 'OPENROUTER_API_KEY', 'OPENROUTER_MODEL', 'OPENROUTER_BASE_URL',
+    ('openrouter', 'OPENROUTER_API_KEY', 'ABB_AGENT_RUN_MODEL', 'OPENROUTER_BASE_URL',
      'https://openrouter.ai/api/v1', 'openai/gpt-4.1-mini'),
     ('deepseek', 'DEEPSEEK_API_KEY', 'DEEPSEEK_MODEL', 'DEEPSEEK_BASE_URL',
      'https://api.deepseek.com', 'deepseek-flash'),
@@ -129,7 +129,7 @@ def test_selected_provider_reaches_native_config_and_exact_observed_route(
 @pytest.mark.parametrize('agent', AGENTS)
 def test_all_keys_choose_openrouter_and_only_forward_selected_secret(agent):
     env = {name: ('unselected-' + provider) for provider, name, *_ in PROVIDERS}
-    env.update(OPENROUTER_API_KEY=KEY, OPENROUTER_MODEL='selected')
+    env.update(OPENROUTER_API_KEY=KEY, ABB_AGENT_RUN_MODEL='selected')
     config = container(agent, env)
     assert config.environment[PROVIDER_ENV] == 'openrouter'
     assert config.environment[KEY_ENV] == KEY
@@ -145,7 +145,7 @@ def test_explicit_provider_overrides_priority(agent):
 
 @pytest.mark.parametrize('agent', AGENTS)
 def test_selected_provider_missing_model_does_not_fall_through(agent):
-    with pytest.raises(ValueError, match='OPENROUTER_MODEL'):
+    with pytest.raises(ValueError, match='ABB_AGENT_RUN_MODEL'):
         container(agent, {'OPENROUTER_API_KEY': KEY, 'DEEPSEEK_API_KEY': 'other',
                           'DEEPSEEK_MODEL': 'unused'})
 

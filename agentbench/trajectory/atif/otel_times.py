@@ -33,10 +33,10 @@ class SpanTimes:
         self.by_operation = defaultdict(list)
         self.issues = issues
         for ref in bundle.raw_records:
-            if PurePosixPath(ref["file"]).name not in ("otel.jsonl", "otel-live.jsonl"):
-                continue
             row = ref["raw"]
             if not isinstance(row, dict) or row.get("source") != "otel" or row.get("event") != "span":
+                continue
+            if PurePosixPath(ref["file"]).name not in ("otel.jsonl", "otel-live.jsonl"):
                 continue
             span = row.get("data")
             if not isinstance(span, dict) or not isinstance(span.get("attributes"), dict):

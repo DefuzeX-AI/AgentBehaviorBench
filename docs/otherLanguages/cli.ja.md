@@ -120,7 +120,7 @@ agentbench agent add SOURCE [OPTIONS]
 | `-c, --certify` | 生成済みまたは手動準備した設定を検証・登録し、認証します。-b は自動で有効になりません。既定は無効です。 | `-c` |
 | `--registry PATH` | Agent 登録表を指定します。既定はプロジェクトの resources/registry.toml です。 | `--registry resources/registry.toml` |
 | `--build-settings PATH` | [build] テーブルを含む TOML ファイルで生成予算・モデルなどを上書きします。既定は同梱設定。-b と併用します。 | `--build-settings build-settings.toml` |
-| `--build-model MODEL` | -b の設定生成用 OpenRouter モデルです。優先順は本指定、[build].model、OPENROUTER_BUILD_MODEL、OPENROUTER_MODEL。構造化出力への対応が必要です。 | `--build-model openai/gpt-4.1-mini` |
+| `--build-model MODEL` | -b の設定生成用 OpenRouter モデルです。優先順は本指定、[build].model、OPENROUTER_BUILD_MODEL、ABB_AGENT_RUN_MODEL。構造化出力への対応が必要です。 | `--build-model openai/gpt-4.1-mini` |
 | `--answers PATH` | 前回の生成計画の質問への回答を UTF-8 テキストで指定し、-b を再実行します。既定では回答ファイルを使いません。 | `--answers answers.txt` |
 | `--with-observe` | -b 使用時に observe の対話入力フィールドを生成します。既定は無効、-b なしでは指定できません。 | `--with-observe` |
 | `--agent-timeout SECONDS` | -b 使用時に生成する Agent の実行タイムアウトを設定します。有限の正数の秒、既定は 300。生成リクエストのタイムアウトではありません。 | `--agent-timeout 600` |

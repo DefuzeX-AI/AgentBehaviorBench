@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 import os
 import tempfile
+import time
 
 from .reader import read_evidence
 from .hierarchy import resolve_hierarchy
@@ -13,12 +14,24 @@ from .validation import validate_export
 from .contracts import ExportResult
 
 
-def build_export(directory, *, adapters=(), allow_incomplete=False, run=None, source=None):
-    bundle = read_evidence(directory, allow_incomplete=allow_incomplete, include_network=False, run=run,
-                           source=source)
+def build_export(directory, *, adapters=None, allow_incomplete=False, run=None, source=None):
+    """Compile a closed archive or one immutable prefix with the same reader and adapters."""
+    from .contracts import EvidenceBundle
+    from .attempt import target_adapters
+    bundle = (directory if isinstance(directory, EvidenceBundle) else
+              read_evidence(directory, allow_incomplete=allow_incomplete, include_network=False,
+                            run=run, source=source))
+    if bundle is None:
+        return None, None
+    if adapters is None:
+        adapters = target_adapters(bundle.target)
     graph = resolve_hierarchy(bundle, adapters=adapters)
-    metadata = provenance(bundle)
+    metadata = ({"builder_version": bundle.builder_version,
+                 "agent_revision": (bundle.target.get("architecture") or {}).get("source_revision")}
+                if bundle.streaming else provenance(bundle))
     document = assemble_atif(bundle, graph, metadata)
+    if bundle.streaming:
+        return ExportResult(document, {}, {"status": "in_progress"}, metadata), bundle
     association, report = validate_export(bundle, graph, document)
     ensure_unchanged(bundle)
     return ExportResult(document, association, report, metadata), bundle
@@ -38,7 +51,15 @@ def save_json(path, value):
             temporary.unlink(missing_ok=True)
             raise
     try:
-        os.replace(temporary, path)
+        for attempt in range(5):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                # On Windows a reader that has the document open blocks the swap for a moment.
+                if attempt == 4:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -60,9 +81,9 @@ def export_run(directory, output, *, adapters=(), allow_incomplete=False):
         ensure_unchanged(bundle)
         # Publish the ATIF document last. Reports alone never signify success.
         from .slim import stored_document
-        save_json(destination / "trajectory.atif.json", stored_document(result.document, source))
+        save_json(destination / "trajectory.atif.json",
+                  stored_document(result.document, source, media_root=destination))
         return result
     except Exception as exc:
-        from agentbench.observe.store import redact, environment_secrets
-        save_json(destination / "validation-report.json", {"status": "failed", "error_type": type(exc).__name__, "error": redact(str(exc), environment_secrets())})
+        save_json(destination / "validation-report.json", {"status": "failed", "error_type": type(exc).__name__, "error": str(exc)})
         raise

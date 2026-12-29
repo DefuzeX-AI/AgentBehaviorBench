@@ -91,9 +91,8 @@ def execute(args):
         print(json.dumps(value, ensure_ascii=False, allow_nan=False))
         return 0
     except (OSError, ValueError, RuntimeError, KeyError) as exc:
-        from agentbench.observe.store import redact, environment_secrets
         print(json.dumps({'error': {'type': type(exc).__name__,
-            'message': redact(str(exc), environment_secrets())}}, ensure_ascii=False))
+            'message': str(exc)}}, ensure_ascii=False))
         return 1
 
 

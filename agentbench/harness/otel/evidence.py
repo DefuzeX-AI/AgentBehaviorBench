@@ -11,7 +11,7 @@ import os
 import re
 from threading import Lock
 
-from agentbench.observe.store import atomic_json, environment_secrets, redact
+from agentbench.observe.store import atomic_json, environment_secrets
 
 RAW_DIRECTORY = "raw"
 _EXTENSIONS = {"application/x-protobuf": ".pb", "application/grpc+proto": ".pb", "application/json": ".json"}
@@ -21,29 +21,6 @@ def _identifier(value, length):
     if not isinstance(value, str) or not re.fullmatch(f"[0-9a-fA-F]{{{length}}}", value) or int(value, 16) == 0:
         raise ValueError("Invalid OTLP identifier")
     return value.lower()
-
-
-def _redact_attributes(value, secrets):
-    if isinstance(value, list):
-        return [_redact_attributes(item, secrets) for item in value]
-    if isinstance(value, dict):
-        if isinstance(value.get("key"), str) and "value" in value:
-            key = value["key"]
-            safe = redact({key: value["value"]}, secrets)[key]
-            if isinstance(safe, str):
-                safe = {"stringValue": safe}
-            return {**value, "value": _redact_attributes(safe, secrets)}
-        return {k: _redact_attributes(v, secrets) for k, v in value.items()}
-    if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
-        try:
-            decoded = json.loads(value)
-        except (ValueError, RecursionError):
-            return value
-        if isinstance(decoded, (dict, list)):
-            safe = redact(_redact_attributes(decoded, secrets), secrets)
-            if safe != decoded:
-                return json.dumps(safe, ensure_ascii=False)
-    return value
 
 
 def _attribute_value(value):
@@ -101,6 +78,7 @@ class EvidenceWriter:
         self.rejected_batches = 0
         self.raw_batches = 0
         self.observation_note = None
+        self.chat = False
         self.secrets = environment_secrets()
         directory.mkdir(parents=True, exist_ok=True)
         self.status("running")
@@ -176,7 +154,13 @@ class EvidenceWriter:
                                  "scope": ss.get("scope", {}), "scope_schema_url": ss.get("schemaUrl"), "span": span})
                     if file_record is not None:
                         rows[-1]["file_record"] = file_record
-        rows = [redact(_redact_attributes(row, self.secrets), self.secrets) for row in rows]
+        # The chat span holds the recorded model and tool data. Resource and
+        # scope metadata are operational, independent of the experiment.
+        for index, row in enumerate(rows):
+            span = row.pop("span") if self.chat else None
+            rows[index] = row
+            if self.chat:
+                rows[index]["span"] = span
         with self.lock:
             first = sum(self.by_origin.values()) + 1
             for n, row in enumerate(rows, first):

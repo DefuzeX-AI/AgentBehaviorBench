@@ -6,7 +6,6 @@ from uuid import uuid4
 from agentbench.runtime.contracts.execution import DockerCleanupError, RunCancelled
 from agentbench.sdk.common.artifacts import Artifacts
 from agentbench.sdk.contracts import PreparationFailure, PreparedCaseBatch
-from agentbench.observe.store import redact
 
 from .case_files import collection_artifact, prepare_artifact
 from .diagnostics import collect_artifacts, evaluation_failure, read_diagnostic, unreadable_reason
@@ -220,7 +219,7 @@ def _failure(index, item, artifacts, fallback=None, secrets=()):
         message = f"{message} (KUMA backend: {artifacts['sdk_base_url']})"
     return PreparationFailure(
         index, item.get('error_type') or item.get('type') or type(fallback).__name__,
-        redact(message, secrets),
+        message,
         phase=item.get('phase') or 'case_generation', code=item.get('code'),
         retryable=item.get('retryable'), client_request_id=item.get('client_request_id'),
         request_id=item.get('request_id'), artifacts=artifacts)

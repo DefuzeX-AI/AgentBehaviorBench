@@ -1,13 +1,20 @@
 # Trajectory
 
+[Chat capture and live ATIF](../../docs/Live-Trajectory.md) describes how
+the same evidence reader consumes frozen directories and event prefixes.
+The client response confirms gateway delivery, while a tool receipt records
+execution. See `atif/reader.py` for source selection, `atif/capture.py` for
+delivery reconciliation and `../capture/live/` for publication and signalling.
+
 `trajectory.atif.json` is the trajectory of one attempt: an
 [ATIF-v1.8](https://docs.harborframework.com/agents/atif) document derived from
-the raw records of the attempt directory and saved beside them. It is the only
-trajectory ABB writes; the earlier `trajectory.json` (`abb.agent-trajectory.v1`)
-is no longer produced or read.
+the raw records of the attempt directory and saved beside them. A chat with
+`--capture` also publishes `trajectory.live.atif.json` as evidence arrives.
+The earlier `trajectory.json` (`abb.agent-trajectory.v1`) is no longer produced
+or read.
 
 The raw records (`steps/NNNN/framework.jsonl`, `steps/NNNN/acp-events.jsonl`,
-`logs/network.jsonl`, `otel/spans.jsonl`, file evidence) remain the source of
+`logs/network.jsonl`, `logs/client_responses/*.json`, `otel/spans.jsonl`, file evidence) remain the source of
 truth. The document holds the official ATIF steps and, under `extra.abb`,
 pointers into those records instead of copies of them.
 
@@ -48,6 +55,20 @@ the Python modules under `trajectory/`, including the shared readers and decoder
 
 See [Automatic derivation](../../docs/ATIF-Experiment.md#automatic-derivation)
 and [Stored form](../../docs/ATIF-Experiment.md#stored-form).
+
+## WebQA execution receipts in builder v35
+
+Match the tool name against the sending request's inventory when available.
+Correlate the emitted call, the runner's stderr call and result or error
+previews, and the next request's assistant/tool pair by call ID. Repeated tool
+names must have unambiguous argument previews. The same rules apply to open
+live prompts and completed prompts.
+
+Store the first observed result verbatim, including errors. Later history
+may compact snapshots or remove consumed images. Check those transformations
+against the preceding content. A placeholder on first sight or a preview
+alone cannot establish a full result. Explicit exports with earlier builder
+versions retain their historical rules.
 
 ## Tool inventories in builder v29
 
@@ -352,6 +373,14 @@ and a separate export destination.
   successful mappings. The adapter proposes IDs. `association.py` checks
   scope and one-to-one identity and retains the original ACP ID.
   The separate `[atif].adapters` setting selects delegation adapters.
+* From builder v30, Docker Agent can report a separate ACP card ID for
+  a tool already recorded by OTel under its model call ID. Both ATIF paths
+  use the same receipt adapter. A unique emitted call and native execution
+  must agree on scope, tool name and arguments. The terminal ACP status
+  and output must match that execution. Live snapshots can link a finished
+  tool before the prompt ends and recheck the link as evidence arrives.
+  The result retains the ACP ID in `extra.abb.acp_tool_call_id`. Missing
+  or conflicting evidence leaves the reports separate.
 * For LLxprt wire sources, `[atif].tool_id_protocol = "llxprt"` enables
   the same rule as the pinned historic release. The ACP `hist_tool_` alias
   must agree with the provider ID and its `call_` history entry, including

@@ -25,45 +25,27 @@
 
 ## Qu’est-ce qu’ABB ?
 
-AgentBehaviorBench (ABB) est un benchmark qui évalue la capacité des Agents IA à
-tester le comportement d’autres Agents. Il comprend deux jeux de données : des
-Agents cibles directement exécutables et des défauts comportementaux confirmés
-par des tests manuels, qui constituent la vérité de référence (Ground Truth).
-Un Agent de test participant au benchmark génère des cas de test, les fait
-exécuter par l’Agent cible et analyse les trajectoires d’exécution obtenues pour
-identifier les problèmes de cet Agent.
+AgentBehaviorBench (ABB) est une plateforme de référence open source pour tester et évaluer le comportement des agents d’IA. Elle réunit 138 agents open source issus de 15 domaines d’application et propose un environnement d’exécution commun ainsi qu’un format standardisé de collecte des trajectoires. Pour étudier le comportement des agents sur des tâches réelles, les chercheurs peuvent générer automatiquement des cas de test ou dialoguer directement avec les agents.
+
+À partir de trajectoires d’exécution annotées manuellement, ABB permet d’évaluer la capacité des modèles et des agents de test à détecter, à localiser et à expliquer les erreurs de comportement. En rejouant les réponses enregistrées du modèle et en autorisant des interventions en cours d’exécution, les chercheurs peuvent aussi déterminer si un modèle repère ces erreurs à temps pour les éviter.
 
 ## Vue d’ensemble
 
-ABB intègre des Agents cibles construits avec différents frameworks au moyen
-d’Adapters et utilise un pipeline commun pour exécuter les cas de test et collecter
-les preuves comportementales. Un Agent de test intégré à ABB doit pouvoir générer
-des cas de test, analyser les preuves d’exécution et déterminer les défauts
-comportementaux (Judge), et se connecte via un SDK d’évaluation. Les preuves
-comprennent les entrées de test, les sorties de l’Agent et son état d’exécution,
-les traces OpenTelemetry, ainsi que les changements de fichiers et les diffs
-lorsque la collecte des preuves de fichiers est activée. L’Agent de test doit
-signaler les défauts comportementaux à partir de ces preuves ; dans le benchmark,
-l’identification d’un défaut spécifié dans la Ground Truth rapporte les points
-correspondants.
+Grâce à une interface commune d’adaptation, ABB exécute des agents issus de différents frameworks dans des environnements isolés et reproductibles. Les chercheurs peuvent utiliser la ligne de commande, l’interface web ou le SDK.
 
-Chaque Agent de test participant à AgentBehaviorBench doit disposer des capacités suivantes :
+![ABB exécute les agents à partir de cas de test générés ou de dialogues interactifs et recueille les traces nécessaires à l’évaluation des juges, au rejeu et à l’intervention en temps réel.](../figures/abb-overview.png)
 
-1. **Génération de cas de test (Case Generation)** : Générer des cas de test qui examinent le comportement de l’Agent cible à partir de ses capacités et de ses contraintes comportementales.
-2. **Analyse des trajectoires (Trajectory Analysis)** : Analyser les entrées de test, les sorties de l’Agent, les traces OpenTelemetry et les preuves de changements de fichiers afin d’identifier des anomalies comportementales potentielles.
-3. **Détermination des défauts (Judging)** : Déterminer, à partir des preuves d’exécution, si l’Agent cible présente des défauts comportementaux et signaler les problèmes précis avec les preuves qui les étayent.
+ABB propose quatre fonctionnalités principales.
 
-![Architecture AgentBehaviorBench](../figures/abb-suite-sdk-roles.png)
+- **Génération de cas de test (Case Generation)** — Intégrer un agent de test ou une méthode de génération pour créer et exécuter des cas adaptés aux capacités, aux outils et aux contraintes de comportement de l’agent cible.
+- **Dialogue interactif (Interactive Chat)** — Définir la tâche et l’espace de travail, puis dialoguer avec l’agent cible sur plusieurs tours pour observer ses actions.
+- **Évaluation des juges (Judge Evaluation)** — Mesurer, à partir de trajectoires réelles et d’annotations humaines, la capacité des modèles et des agents juges à détecter, à localiser, à classer et à expliquer les erreurs de comportement.
+- **Rejeu et intervention en temps réel (Replay & Intervention)** — Rejouer les réponses enregistrées du modèle pour reconstituer le déroulement d’une tâche et vérifier si un modèle de supervision peut détecter et prévenir une erreur avant que l’agent n’agisse.
 
-Le registre indique la révision du code source testée et la manière dont ABB doit
-lancer l’Agent. Le harness planifie les Cases, démarre les conteneurs, exécute
-l’Agent Run, route les communications déclarées et collecte les traces et preuves
-du système de fichiers. L’état d’exécution et le verdict du Judge restent distincts :
-un Agent peut s’exécuter correctement tout en présentant un problème comportemental.
+Ces quatre fonctionnalités reposent sur le même système d’exécution et de collecte de données. ABB enregistre les requêtes et les réponses des modèles, les événements des frameworks ainsi que les appels d’outils et leurs résultats. ABB convertit ces données en trajectoires au format **ATIF 1.8 (Agent Trajectory Interchange Format)** pour comparer les comportements d’un agent ou d’un framework à l’autre.
 
 ## Ressources
 
-- [Agents intégrés](Agents.fr.md) — Agents cibles, dépôts sources et révisions sélectionnées.
 - [Comprendre le registre des Agents](Registry.fr.md) — Champs de `registry.toml`, sélection des Agents et budgets de Cases.
 - [Ajouter un Agent](How%20To%20Add%20Agent.fr.md)
 - [Référence CLI](cli.fr.md)

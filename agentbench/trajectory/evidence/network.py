@@ -1,6 +1,7 @@
 """Read model traffic and reconstruct recorded streaming payloads."""
 from copy import deepcopy
 import json
+from pathlib import Path
 
 from agentbench.observe.tool_links import SCOPE_KEYS
 
@@ -11,10 +12,10 @@ from . import NETWORK, _data, _event, references
 from .clock import NETWORK_LEAD, clock
 
 
-def history_matches(messages, position, emitted, *, strict=False):
-    """Require one preceding assistant call with the same ID, name and arguments."""
+def history_call(messages, position, emitted):
+    """Find the sole preceding assistant function with this ID, before comparing arguments."""
     if messages[position].get("name") not in (None, emitted.get("name")):
-        return False
+        return None
     matches = []
     for index, message in enumerate(messages):
         if not isinstance(message, dict) or message.get("role") != "assistant" or not message.get("tool_calls"):
@@ -23,11 +24,21 @@ def history_matches(messages, position, emitted, *, strict=False):
             not isinstance(call, dict) or not isinstance(call.get("function"), dict)
             for call in message["tool_calls"]
         ):
-            return False
-        output = model_output({"choices": [{"message": message}]})
-        matches.extend((index, call) for call in output["tool_calls"] if call.get("id") == emitted["id"])
-    return (len(matches) == 1 and matches[0][0] < position and matches[0][1] == emitted
-            and (not strict or json.dumps(matches[0][1], sort_keys=True) == json.dumps(emitted, sort_keys=True))
+            return None
+        matches.extend((index, call) for call in message["tool_calls"] if call.get("id") == emitted["id"])
+    if len(matches) == 1 and matches[0][0] < position and matches[0][1]["function"].get("name") == emitted.get("name"):
+        return matches[0][1]
+
+
+def history_matches(messages, position, emitted, *, strict=False):
+    """Require one preceding assistant call with the same ID, name and arguments."""
+    raw = history_call(messages, position, emitted)
+    if raw is None:
+        return False
+    message = {"tool_calls": [raw]}
+    call, = model_output({"choices": [{"message": message}]})["tool_calls"]
+    return (call == emitted
+            and (not strict or json.dumps(call, sort_keys=True) == json.dumps(emitted, sort_keys=True))
             and bool(emitted.get("name")) and isinstance(emitted.get("arguments"), dict))
 
 
@@ -136,8 +147,57 @@ def interrupted_emissions(network):
             for wire in network if finished_tool_stream(wire)]
 
 
+class LiveWire:
+    """Per-buffer wire index. Only a newly extended call needs decoding again.
+
+    The wire-only index has no framework contexts. Use the same InteractionIndex
+    and decoder for each call, retaining the original file positions and sort
+    order. Leave cross-call native records to the full index.
+    """
+
+    def __init__(self):
+        self.rows = []
+        self._groups = {}
+        self._parsed = {}
+        self._options = None
+        self._full = False
+
+    def append(self, record):
+        row = record["raw"]
+        self.rows.append(record)
+        if row.get("event") == "native_model_call":
+            self._full = True
+        key = str(row["data"].get("call_id") or "")
+        self._groups.setdefault(key, []).append(record)
+        self._parsed.pop(key, None)
+
+    def models(self, lead, version):
+        from agentbench.observe.interactions import InteractionIndex, interaction_order
+
+        if self._full:
+            index = InteractionIndex(Path(), (), rows=self.rows)
+            return network_models(index, lead=lead, version=version)
+        if self._options != (lead, version):
+            self._options = lead, version
+            self._parsed.clear()
+        result = []
+        for key, records in self._groups.items():
+            if key not in self._parsed:
+                index = InteractionIndex(Path(), (), rows=records)
+                self._parsed[key] = network_models(index, lead=lead, version=version)
+            for model in self._parsed[key]:
+                # Associations may add scope, sources and evidence to this
+                # snapshot. The original provider payloads are read-only.
+                result.append({**model, "sources": list(model["sources"]),
+                               "evidence": list(model["evidence"])})
+        result.sort(key=interaction_order)
+        return result
+
+
 def network_models(index, *, lead=NETWORK_LEAD, version=BUILDER_VERSION):
     """Every model call the interceptor recorded, in the shape of a model record."""
+    if isinstance(index, LiveWire):
+        return index.models(lead, version)
     models = []
     for wire in wire_calls(index):
         records = index.groups[wire["id"]]

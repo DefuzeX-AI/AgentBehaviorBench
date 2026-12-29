@@ -87,4 +87,4 @@ agentbench run --no-view
 `case`와 `step`을 변경하면 이후 실행의 기본 예산이 바뀝니다. 저장된 Cases와 결과는 기록된
 설정을 유지합니다. `run`은 선택 전에 모든 항목을 검증하므로 비활성 Agent라도 연동 파일이
 없으면 등록부 로딩에 실패할 수 있습니다. 유효한 경로, 고유 식별자 및 필수 파일을 유지하세요.
-소스 목록은 [등록된 Agents](Agents.ko.md)를 참조하세요.
+소스 목록은 [등록된 Agents](https://agentbehaviorbench.com)를 참조하세요.

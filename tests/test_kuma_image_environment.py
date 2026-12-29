@@ -85,7 +85,7 @@ cwd="/workspace"
         assert 'KUMA_API_KEY' not in env and 'DEFUZEX_API_KEY' not in env
         from agentbench.runtime.contracts import EnvironmentSecretResolver
         values = {'KUMA_API_KEY': 'synthetic-sdk-secret', 'NATIVE_SETTING': 'value',
-                  'OPENROUTER_API_KEY': 'synthetic-model-secret', 'OPENROUTER_MODEL': 'test-model'}
+                  'OPENROUTER_API_KEY': 'synthetic-model-secret', 'ABB_AGENT_RUN_MODEL': 'test-model'}
         worker = AgentContainerConfig.from_agent_dir(staged.path,
             secret_resolver=EnvironmentSecretResolver(values), environ=values)
         assert worker.environment['ABB_AGENT_MODEL_API_KEY'] == 'synthetic-model-secret'

@@ -10,8 +10,7 @@ import os
 import sys
 from pathlib import Path
 
-from agentbench.observe.store import TraceStore, atomic_json, environment_secrets
-from agentbench.observe.result import sanitize_result
+from agentbench.observe.store import TraceStore, atomic_json
 from agentbench.observe.correlation import model_correlation
 from agentbench.runtime.interception import InterceptionConfig
 from .session import AgentSession
@@ -99,8 +98,9 @@ async def execute(root: Path, request: Path, output: Path, *, session=None):
                if isinstance(supplied, dict) and isinstance(supplied.get(key), str)}
     context.update(invocation_id=run_id, agent_id=envelope['agent_id'])
     from agentbench.observe.invocation import InvocationObservation
+    chat = getattr(session, "chat", False) is True
     observed = InvocationObservation(output, envelope.get("session_id", run_id),
-                                     envelope["framework"], context=context)
+                                     envelope["framework"], context=context, chat=chat)
     store = observed.store
     owned_session = session is None
     session = session or AgentSession()
@@ -162,8 +162,6 @@ async def execute(root: Path, request: Path, output: Path, *, session=None):
                 result["cleanup_error"] = {"type": type(exc).__name__, "message": str(exc)}
                 if result.get("status") == "succeeded":
                     result.update(status="failed", error_type=type(exc).__name__, error=str(exc))
-        result, receipt = sanitize_result(result, environment_secrets())
-        atomic_json(output / "result-redaction.json", receipt)
         atomic_json(output / "result.json", result)
     return 0 if result["status"] == "succeeded" else 1
 

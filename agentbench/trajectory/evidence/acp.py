@@ -1,6 +1,7 @@
 """Extract ACP session events, tool executions and delivered text."""
 from collections import defaultdict
 
+from ..atif import BUILDER_VERSION
 from ..atif.contracts import stable_id
 from . import ACP
 from .clock import clock
@@ -24,12 +25,53 @@ def acp_tool_reports(native, *, split_invocations=False):
     return reports
 
 
-def acp_tool(session, call_id, events):
-    """A tool execution as the Agent reported it over ACP."""
-    reported = {}
+def acp_result_since(events):
+    """Earliest eligible result time, distinct from the first tool notification.
+
+    A pending tool can already appear in an approval model's input. Its
+    execution starts at the first in-progress update. If that update is
+    omitted, require a terminal update before trusting a result. Keep the
+    original first-event clock for ordering and for tools without a wait.
+    """
+    since = events[0].get("timestamp")
+    waiting = False
     for event in events:
+        status = event["data"]["update"].get("status")
+        if status == "pending":
+            waiting, since = True, None
+        elif waiting and (status == "in_progress" or status in _TERMINAL):
+            waiting, since = False, event.get("timestamp")
+    return since
+
+
+def _through_terminal(events):
+    """A trailing progress notification cannot reopen a completed call.
+
+    Keep every evidence pointer. Only discard the progress fields when the
+    same invocation has a single terminal result and no new execution card.
+    """
+    updates = [e["data"]["update"] for e in events]
+    ends = [i for i, u in enumerate(updates) if u.get("status") in _TERMINAL]
+    if len(ends) != 1 or ends[0] == len(events) - 1:
+        return events
+    end = ends[0]
+    if not (updates[end].get("content") or updates[end].get("rawOutput") is not None):
+        return events
+    for e, u in zip(events[end + 1:], updates[end + 1:]):
+        if (u.get("sessionUpdate") != "tool_call_update" or u.get("status") != "in_progress"
+                or u.get("rawInput") is not None or u.get("rawOutput") is not None
+                or any(e["data"].get(k) != events[end]["data"].get(k) for k in ("invocation_id", "input_id"))):
+            return events
+    return events[:end + 1]
+
+
+def acp_tool(session, call_id, events, *, version=BUILDER_VERSION):
+    """A tool execution as the Agent reported it over ACP."""
+    lifecycle = _through_terminal(events) if version >= 32 else events
+    reported = {}
+    for event in lifecycle:
         reported.update({key: value for key, value in event["data"]["update"].items() if value is not None})
-    first, last = events[0], events[-1]
+    first, last = lifecycle[0], lifecycle[-1]
     data = first["data"]
     refs = [ref for event in events for ref in event.get("evidence", [])]
     return {"run_id": None, "case_id": data.get("case_id"), "attempt_id": data.get("attempt_id"),

@@ -8,7 +8,7 @@
 
 ## 1 目录放置与创建边界
 
-仓库根目录为 `C:/Song_startup/benchmark/AgentBehaviorBench`。下述代码路径均相对该目录。执行结果写入用户指定 Suite，不能默认写到仓库的 resources 或共享 cache。
+下述代码路径均相对仓库根目录。执行结果写入用户指定 Suite，不能默认写到仓库的 resources 或共享 cache。
 
 ### 1.1 开发时新增文件
 
@@ -110,7 +110,7 @@ SDKReviewEvidence 定义在 SDK contracts 中，以免 SDK plugin 反向依赖 h
 | prepared_from_json，`harness/session/codec.py` | evidence | 恢复 SDK 需要的 PreparedCase 对象 |
 | environment_secrets、redact，`observe/store.py` | evidence / model client / store | 发送前和保存前脱敏；记录脱敏是否影响判断 |
 | atomic_json、atomic_bytes，`harness/session/atomic.py` | store | 复用带 fsync 和 Windows replace 重试的写入；调用方先完成脱敏 |
-| validate_assessment，`harness/ground_truth/assessments.py` | export | 复用身份、版本、状态约束，不把通过验证当作模型判定正确 |
+| GT 评估，`harness/ground_truth/evaluator.py` | export | 复用身份、版本、状态约束，不把通过验证当作模型判定正确 |
 | filelock.FileLock，现有 pyproject 依赖 | store | 对 GT evaluation 使用独立锁，不长时间占用 Suite writer 锁 |
 | jsonschema，现有 pyproject 依赖 | matcher | 本地严格验证，独立于 provider 的 schema 支持 |
 
@@ -314,7 +314,7 @@ Suite 后续自动接入时，在 Suite执行及延迟Judge队列结束后调用
 ## 13 已有代码依据
 
 - [GT manifest读取](../../agentbench/harness/ground_truth/manifests.py)
-- [Assessment校验](../../agentbench/harness/ground_truth/assessments.py)
+- [GT 评估](../../agentbench/harness/ground_truth/evaluator.py)
 - [现有GT聚合](../../agentbench/harness/ground_truth/__init__.py)
 - [Suite读取](../../agentbench/harness/session/store.py)
 - [Viewer的报告修正](../../agentbench/observe/result_reconciliation.py)

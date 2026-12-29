@@ -18,7 +18,8 @@ def main() -> int:
     from .proxy.startup import preflight_targets
     from .observation import events
     try:
-        preflight_targets(config)
+        if os.environ.get("ABB_LOCAL_REPLAY") != "1":
+            preflight_targets(config)
     except Exception as exc:
         # Do not serialize arbitrary exception text containing transport credentials.
         events.emit('interceptor_startup_error', agent_id=config.agent_id,

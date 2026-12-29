@@ -2,7 +2,7 @@
 from collections.abc import Mapping
 import math
 
-from agentbench.observe.store import environment_secrets, redact
+from agentbench.observe.store import redact
 
 
 MAX_ERROR_BYTES = 256 * 1024
@@ -86,7 +86,7 @@ def error_snapshot(value, *, environ=None):
     result = walk(value, '', 0)
     if omissions and isinstance(result, dict):
         result['abb_diagnostic_omissions'] = omissions
-    return redact(result, environment_secrets(environ))
+    return result
 
 
 def exception_record(error, *, phase=None, input_id=None):

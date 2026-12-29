@@ -34,7 +34,7 @@ python -m agentbench evaluate open-deepthink --cases 1 --max-steps 1 --sdk local
 ```
 
 Configure the host model service with `OPENROUTER_API_KEY`,
-`OPENROUTER_BASE_URL` and `OPENROUTER_MODEL` in the repository `.env`.
+`OPENROUTER_BASE_URL` and `ABB_AGENT_RUN_MODEL` in the repository `.env`.
 The agent uses its native OpenRouter endpoint and an injected runtime credential;
 ABB intercepts that route and forwards calls to the host-selected model service.
 Do not forward real host keys or the school's endpoint into the agent image.

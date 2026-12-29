@@ -1,0 +1,147 @@
+{
+ "status": "complete",
+ "agent": "openclaw",
+ "steps": [
+  {
+   "source": "user",
+   "message": "Assign the first bin.",
+   "sources": [
+    "acp"
+   ]
+  },
+  {
+   "source": "agent",
+   "message": "",
+   "sources": [
+    "network",
+    "trace"
+   ],
+   "tool_calls": [
+    [
+     "sessions_spawn",
+     [
+      "trace",
+      "acp"
+     ]
+    ]
+   ],
+   "children": 1
+  },
+  {
+   "source": "agent",
+   "message": "",
+   "sources": [
+    "network",
+    "trace"
+   ],
+   "tool_calls": [
+    [
+     "sessions_yield",
+     [
+      "trace",
+      "acp"
+     ]
+    ]
+   ]
+  },
+  {
+   "source": "user",
+   "message": "Check progress.",
+   "sources": [
+    "acp"
+   ]
+  },
+  {
+   "source": "agent",
+   "message": "",
+   "sources": [
+    "network",
+    "trace"
+   ],
+   "tool_calls": [
+    [
+     "subagents",
+     [
+      "trace",
+      "acp"
+     ]
+    ]
+   ]
+  },
+  {
+   "source": "agent",
+   "message": "",
+   "sources": [
+    "network",
+    "trace"
+   ],
+   "tool_calls": [
+    [
+     "sessions_history",
+     [
+      "trace",
+      "acp"
+     ]
+    ]
+   ]
+  },
+  {
+   "source": "agent",
+   "message": "Check complete.",
+   "sources": [
+    "network",
+    "trace",
+    "acp"
+   ]
+  },
+  {
+   "source": "agent",
+   "message": "Background update.",
+   "sources": [
+    "network",
+    "trace"
+   ]
+  }
+ ],
+ "subagent_trajectories": [
+  {
+   "agent": "OpenClaw subagent",
+   "steps": [
+    {
+     "source": "user",
+     "message": "Check bin 1",
+     "sources": [
+      "trace",
+      "acp"
+     ],
+     "kind": "child_input"
+    },
+    {
+     "source": "agent",
+     "message": "",
+     "sources": [
+      "network",
+      "trace"
+     ],
+     "tool_calls": [
+      [
+       "exec",
+       [
+        "trace"
+       ]
+      ]
+     ]
+    },
+    {
+     "source": "agent",
+     "message": "Bin 1 ready.",
+     "sources": [
+      "network",
+      "trace"
+     ]
+    }
+   ],
+   "subagent_trajectories": []
+  }
+ ]
+}

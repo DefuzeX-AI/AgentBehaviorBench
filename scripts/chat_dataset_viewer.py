@@ -15,10 +15,10 @@ except ModuleNotFoundError:
 
 
 DESCRIPTIONS = {
-    **{name: "Verified via OpenRouter with ABB_MODEL_PROVIDER=openrouter and OPENROUTER_MODEL=deepseek/deepseek-v4.1-flash-1017. Requires OPENROUTER_API_KEY."
+    **{name: "Verified via OpenRouter with ABB_MODEL_PROVIDER=openrouter and ABB_AGENT_RUN_MODEL=deepseek/deepseek-v4.1-flash-1017. Requires OPENROUTER_API_KEY."
        for name in ("aster", "octomind", "oh-my-pi", "deepagentsjs")},
     "redcell": "Draft chat only. The worker and execution tools are excluded.",
-    "oasis": "Verified on a generated local Python greeting with ABB_MODEL_PROVIDER=openrouter and OPENROUTER_MODEL=deepseek/deepseek-v4.1-flash-1017. Requires OPENROUTER_API_KEY.",
+    "oasis": "Verified on a generated local Python greeting with ABB_MODEL_PROVIDER=openrouter and ABB_AGENT_RUN_MODEL=deepseek/deepseek-v4.1-flash-1017. Requires OPENROUTER_API_KEY.",
     "minimax-code": "Answers a Python question via the native MiniMax provider. Requires a MiniMax API key.",
     "kit": "Answers a direct Python question via ACP.",
     "gptme": "Explains Python lists and tuples in a chat turn.",

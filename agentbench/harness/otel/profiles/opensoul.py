@@ -11,7 +11,6 @@ def apply(config, environment):
 
 def exporter_error(path, secrets):
     """Read the Gateway's own plugin startup diagnostic after it closes."""
-    from agentbench.observe.store import redact
     if not path.is_file():
         return None
     marker = "plugin service failed (diagnostics-otel):"
@@ -19,5 +18,5 @@ def exporter_error(path, secrets):
         for line in log:
             _, found, detail = line.partition(marker)
             if found:
-                return redact(found + " " + detail.strip(), secrets)[:500]
+                return (found + " " + detail.strip())[:500]
     return None

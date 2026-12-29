@@ -32,12 +32,6 @@ operations. ACP selects `observe` through its adapter; there is no user mode fla
 
 ## Credentials and acceptance
 
-The previous replacement smoke (`94646a37c70e407d9d5d4519e69d7b56`) completed
-three model request/response pairs and fetched catalogs with HTTP 200. Its local
-counts and substituted OpenRouter model describe the old implementation, not
-native observation acceptance. Its scene-205 title review returned HTTP 401,
-`token is required`. No successful review was synthesized.
-
 The deployment now requires `MINIMAX_API_KEY` before execution. It does not
 forward MAVIS_ACCESS_TOKEN or select the managed-login model route. The native
 CLI writes the API key into a fresh private Case profile. Catalog and title-review

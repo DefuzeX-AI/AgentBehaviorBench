@@ -85,4 +85,4 @@ agentbench run --no-view
 修改 `case`、`step` 会调整后续执行的默认预算，已保存的 Cases 和结果保留原有配置。
 `run` 在筛选启用且 ready 的 Agents 之前，会加载并校验所有注册条目，因此已禁用的条目
 若缺少接入文件，仍可能导致注册表加载失败。请保持路径有效、标识唯一，并保留必需的
-接入文件。注册源码清单见[已加入的 Agents](Agents.zh-CN.md)。
+接入文件。注册源码清单见[已加入的 Agents](https://agentbehaviorbench.com)。

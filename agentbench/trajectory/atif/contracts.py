@@ -8,9 +8,35 @@ import hashlib
 import json
 
 
+def text(value):
+    if value is None:
+        return ""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
 def stable_id(*parts):
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False, sort_keys=True,
                                      separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+# A failure on the model side that the document records in full is behaviour
+# to study. It is not missing evidence.
+RECORDED_FAILURES = frozenset({"failed_model_request", "interrupted_model_response", "incomplete_tool_call",
+                               "run_not_succeeded"})
+
+
+def evidence_gaps(issues, *, unresolved=0, unassigned=0):
+    """What keeps a capture document from being complete, by code.
+
+    ``issues`` maps each issue code of the document to its count. The live
+    writer and the saved export both decide completeness with this rule.
+    """
+    gaps = {code: count for code, count in issues.items() if count and code not in RECORDED_FAILURES}
+    if unresolved:
+        gaps["unresolved_requests"] = unresolved
+    if unassigned:
+        gaps["unassigned_records"] = unassigned
+    return gaps
 
 
 @dataclass(frozen=True)
@@ -80,6 +106,14 @@ class DelegationEvidence:
 
 
 @dataclass
+class Checkpoint:
+    """Recorded prompt positions and delivery metadata for captured client replies."""
+    timeline: list[str | dict]
+    metadata: dict
+    sessions: set[str]
+
+
+@dataclass
 class EvidenceBundle:
     root: Path
     run: dict
@@ -102,6 +136,8 @@ class EvidenceBundle:
     coverage: dict = field(default_factory=dict)
     builder_version: int = 0
     interrupted_emissions: list = field(default_factory=list)
+    delivery: Checkpoint | None = None
+    streaming: bool = False
 
 
 @dataclass

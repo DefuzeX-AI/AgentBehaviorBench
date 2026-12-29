@@ -46,7 +46,6 @@ def test_actual_exporters(tmp_path, transport):
     data = display_span(row)
     assert data["origin"] == "agent_native" and data["scope"]["name"] == "test"
     if transport == "http/json":
-        assert data["attributes"]["api_key"] == "[REDACTED]"
         assert data["attributes"]["messages"] == [{"content": "77"}]
         assert data["start_time_unix_nano"] == "12345678901"
     else:

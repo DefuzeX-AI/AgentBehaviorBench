@@ -1,4 +1,5 @@
 """Chat with one enabled Agent in a single session, then print its record paths."""
+import argparse
 import math
 import os
 import time
@@ -8,6 +9,14 @@ from .base import CommandFeature
 from .run import DEFAULT_REGISTRY_PATH
 from ..environment import load_project_environment
 from agentbench.cli.options import configure_env_file, configure_model
+
+
+def intervention_limit(value):
+    if value == "unlimited":
+        return None
+    if not value.isdecimal():
+        raise argparse.ArgumentTypeError("expected a non-negative integer or unlimited")
+    return int(value)
 
 
 def configure_parser(parser):
@@ -21,6 +30,16 @@ def configure_parser(parser):
     configure_env_file(parser)
     configure_model(parser, help="Target model name; defaults to the selected provider model")
     parser.add_argument("--timeout", type=float, help="Positive per-turn timeout in seconds")
+    parser.add_argument("--capture", nargs="?", const=True, default=False, metavar="CASE",
+                        help="Publish live ATIF 1.8. With an absolute chat run directory, replay automatically.")
+    parser.add_argument("--judge", action="store_true",
+                        help="Enable paid OpenRouter replay review using ABB_REPLAY_JUDGE_MODEL "
+                        "(defaults to ABB_AGENT_RUN_MODEL).")
+    parser.add_argument("--judge-model", metavar="PROVIDER/MODEL",
+                        help="Enable replay review and override the model for review and live generation.")
+    parser.add_argument("--max-interventions", type=intervention_limit, default=argparse.SUPPRESS,
+                        metavar="N|unlimited", help="Override ABB_REPLAY_MAX_INTERVENTIONS for this case "
+                        "(default: 1 with review). Zero disables review.")
     parser.add_argument("--view", action="store_true",
                         help="Chat in a local web page with the live trajectory instead of the terminal.")
     parser.add_argument("--host", default=DEFAULT_HOST, help="With --view: viewer host.")
@@ -68,17 +87,51 @@ def _execute(args, stack):
             records = enabled_agents(registry)
             print(agent_table(records) if records else "No enabled Agents are available")
             return 0
+        source = getattr(args, "capture", False)
+        if isinstance(source, str) and not args.agent and not Path(source).is_absolute():
+            # Preserve the earlier option-first spelling: chat --capture AGENT.
+            args.agent, args.capture, source = source, True, True
         if not args.agent:
             raise ValueError("Specify an enabled Agent ID; use `agentbench chat --list` to see them")
         if args.timeout is not None and (not math.isfinite(args.timeout) or args.timeout <= 0):
             raise ValueError("--timeout must be finite and positive")
+        review = args.judge or args.judge_model is not None
+        if (review or hasattr(args, "max_interventions")) and not isinstance(source, str):
+            raise ValueError("Replay review options require --capture with a chat directory")
+        if not review and getattr(args, "max_interventions", 0) != 0:
+            raise ValueError("Positive or unlimited --max-interventions requires --judge or --judge-model")
+        replay_case = None
+        if isinstance(source, str):
+            if args.view or args.model:
+                raise ValueError("Local replay uses the recorded model and automatic terminal chat")
+            from agentbench.capture.replay import ReplayCase, ReplayProvider, run_replay
+            replay_case = ReplayCase.load(source, args.agent)
+            print(f"Validated {len(replay_case.turns)} turns and {len(replay_case.exchanges)} replies.")
         if args.view:
             from agentbench.cli.viewer.server import require_viewer_assets
             require_viewer_assets()
         record = select_agent(enabled_agents(registry), args.agent)
         load_project_environment(args.env_file)
-        agent = stack.enter_context(chat_agent(record, registry, discover=args.registry is None))
         environ = dict(os.environ)
+        if replay_case is not None:
+            limit = getattr(args, "max_interventions", 0)
+            if review and not hasattr(args, "max_interventions"):
+                limit = intervention_limit(environ.get("ABB_REPLAY_MAX_INTERVENTIONS", "1"))
+            if limit == 0:
+                replay = ReplayProvider(replay_case)
+            else:
+                from agentbench.capture.judge import ReviewedReplay
+                judge_model = args.judge_model
+                if judge_model is None:
+                    judge_model = environ.get("ABB_REPLAY_JUDGE_MODEL") or environ.get("ABB_AGENT_RUN_MODEL")
+                if not judge_model or not judge_model.strip():
+                    raise ValueError("Set ABB_REPLAY_JUDGE_MODEL or ABB_AGENT_RUN_MODEL, or pass --judge-model")
+                replay = ReviewedReplay(replay_case, judge_model, environ.get("OPENROUTER_API_KEY"),
+                                        max_interventions=limit)
+        agent = stack.enter_context(chat_agent(record, registry, discover=args.registry is None))
+        if replay_case is not None:
+            run = run_replay(agent, replay, output=args.output, environ=environ, timeout=args.timeout)
+            return 0 if run["status"] == "succeeded" else 1
         if args.model:
             environ["ABB_MODEL"] = args.model
     except Exception as exc:
@@ -90,7 +143,7 @@ def _execute(args, stack):
     from agentbench.cli.terminal_ui.loading import loading_line
     from agentbench.observe.chat import run_chat
     run = run_chat(agent, output=args.output, environ=environ, timeout=args.timeout,
-                   choose=ask_choice, waiting=loading_line)
+                   choose=ask_choice, waiting=loading_line, capture=getattr(args, "capture", False))
     # Leaving with /exit before /start is the user's choice; input that ended before /start is an error.
     left = run is not None and run["status"] == "not_started" and not run.get("error")
     return 0 if left or (run is not None and run["status"] == "succeeded") else 1
@@ -119,7 +172,8 @@ def chat_in_page(agent, args, environ, *, open_page=None, started=None, guide=No
     from agentbench.cli.viewer.chat import start_chat_viewer
     from agentbench.observe.chat import report, startup_message
     from agentbench.observe.chat_view import ChatController
-    controller = ChatController(agent, output=args.output, environ=environ, timeout=args.timeout)
+    controller = ChatController(agent, output=args.output, environ=environ, timeout=args.timeout,
+                                **({"capture": True} if getattr(args, "capture", False) else {}))
     building = startup_message(agent)
     guide = guide or "Chat in the page; End chat there or press Ctrl+C here."
     server = None
@@ -187,5 +241,5 @@ def chat_in_page(agent, args, environ, *, open_page=None, started=None, guide=No
     return 0 if run.get("status") in ("succeeded", "not_started") else 1
 
 
-FEATURE = CommandFeature(name="chat", help="Chat with one enabled Agent and save its records",
+FEATURE = CommandFeature(name="chat", aliases=("/chat",), help="Chat with one enabled Agent and save its records",
                          description=__doc__, configure=configure_parser, execute=execute)

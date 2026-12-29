@@ -25,38 +25,27 @@
 
 ## What is ABB?
 
-AgentBehaviorBench (ABB) is a benchmark for evaluating AI Agents' ability to test
-other Agents' behavior. It includes two datasets: target Agents that can be
-launched directly, and behavioral defects confirmed through manual testing,
-which serve as Ground Truth. A testing Agent participating in the benchmark
-generates test cases, has the target Agent execute them, and analyzes the resulting
-execution trajectories to identify problems in the target Agent.
+AgentBehaviorBench (ABB) is an open-source benchmark for testing and evaluating AI agent behavior. It brings together 138 open-source agents across 15 application domains in a common runtime with standardized trajectory collection. Researchers can generate test cases automatically or interact with agents directly to study how they behave on real tasks.
+
+ABB pairs execution trajectories with human annotations to evaluate how well models and testing agents detect, locate, and explain behavioral errors. By replaying recorded model responses and allowing interventions during execution, researchers can also test whether a model can catch those errors in time to prevent them.
 
 ## Overview
 
-ABB integrates target Agents built with different frameworks through Adapters
-and executes test cases and collects behavioral evidence in a unified pipeline.
-A testing Agent integrating with ABB must be able to generate test cases, analyze
-execution evidence, and judge behavioral defects, and connects through an evaluation
-SDK. Execution evidence includes test inputs, Agent outputs and execution status,
-OpenTelemetry traces, and file-change records and diffs when file evidence capture
-is enabled. The testing Agent should report behavioral defects based on this
-evidence; in the benchmark, successfully identifying a defect specified in the
-Ground Truth earns corresponding credit.
+ABB uses a common adapter interface to run agents built with different frameworks in isolated, reproducible environments. Researchers can work through the CLI, web interface, or SDK.
 
-Every testing Agent participating in AgentBehaviorBench must have the following capabilities:
+![Generated test cases and interactive chats lead to agent runs. ABB collects execution evidence for judge evaluation, replay, and live intervention.](docs/figures/abb-overview.png)
 
-1. **Case Generation**: Generate test cases that examine the target Agent's behavior based on its capabilities and behavioral constraints.
-2. **Trajectory Analysis**: Analyze test inputs, Agent outputs, OpenTelemetry traces, and file-change evidence to identify potential behavioral anomalies.
-3. **Judging**: Determine whether the target Agent exhibits behavioral defects based on execution evidence, and report specific problems with supporting evidence.
+ABB supports four core capabilities.
 
-![AgentBehaviorBench architecture](docs/figures/abb-suite-sdk-roles.png)
+- **Case Generation** — Connect a testing agent or a test generation method to generate and run cases based on the target agent’s capabilities, tools, and behavioral constraints.
+- **Interactive Chat** — Set up a task and workspace, then interact with the target agent over multiple turns to observe what it does.
+- **Judge Evaluation** — Use trajectories from real runs and human annotations to measure how well models and judge agents detect, locate, classify, and explain behavioral errors.
+- **Replay & Intervention** — Replay recorded model responses to reconstruct an agent’s execution and test whether a supervising model can detect and prevent errors before the agent acts.
 
-The Agent registry records which source revision is under test and how ABB can
-launch it. The harness schedules Cases, starts containers, routes declared model
-and tool traffic, and captures traces and filesystem evidence. Execution status
-and Judge verdict are reported separately: a container may run successfully
-while the Judge still finds a behavioral issue.
+All four capabilities share the same runtime and evidence collection process. ABB captures model requests and responses, framework events, and tool calls and results. It converts these records into **ATIF 1.8 (Agent Trajectory Interchange Format)** trajectories so researchers can compare behavior across agents and frameworks.
+
+<details>
+<summary>How to interpret SDK evaluation results</summary>
 
 Terminal summaries and result JSON expose `execution_status` separately from
 `quality_gate`. An accepted evaluation with Judge verdict `issue` or
@@ -82,6 +71,8 @@ execution and quality-gate fields. Saved completed evaluations are reused by
 on old or third-party SDK results does not introduce a new gate; explicit host
 rejection, missing reports, and incomplete work cannot pass it.
 
+</details>
+
 ## Resources
 
 Agent integrations and source provenance are included; inner `agent/` source
@@ -89,7 +80,6 @@ folders are ignored local material. Supported Git sources are restored at their
 pinned commits before execution. See [Agent source preparation](docs/Agent-Sources.md)
 for installation inputs and manual source prerequisites.
 
-- [Included Agents](docs/Agents.md) — Target Agents, source repositories, and selected revisions.
 - [Understanding the Agent registry](docs/Registry.md) — `registry.toml` fields, Agent selection, and Case budgets.
 - [How to add an Agent](docs/How%20To%20Add%20Agent.md)
 - [CLI reference](docs/cli.md)

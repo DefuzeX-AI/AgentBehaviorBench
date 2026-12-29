@@ -1,243 +1,164 @@
 # How to start ABB
 
-English | [中文](otherLanguages/Guide.zh-CN.md)
+English | [中文](otherLanguages/Guide.zh-CN.md) · [Back to README](../README.md)
 
-ABB runs Agents, schedules Cases and saves execution evidence. KUMA defines the
-evaluation contract and calls DefuzeX for Case generation and judging. The selected
-model service provides the tested Agent's model; tools such as Tavily use their own services.
-Their credentials and quotas are separate.
+Start with a conversation with NexusDesk. Save the run and replay it. Then generate a test case and judge the agent’s behavior.
 
-## Prepare the host
+## 1. Configure ABB
 
-Use a source checkout with an editable installation; the standalone wheel does
-not include all Agent resources and built viewer assets. Install Git, Python 3.11+
-with pip/venv, and Docker accessible to your user for Docker Agent execution.
-
-- **macOS:** install and start [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/).
-- **Linux:** install [Docker Engine](https://docs.docker.com/engine/install/) and
-  follow its [post-installation guidance](https://docs.docker.com/engine/install/linux-postinstall/)
-  so the user running ABB can run `docker info` successfully.
-- **Windows:** use [Docker Desktop with WSL 2](https://docs.docker.com/desktop/features/wsl/)
-  and run the Bash commands below in a WSL Linux terminal.
-
-Agent images and binary dependencies must support your CPU architecture.
-
-The viewer build requires npm and Node.js 20.19+ on 20.x, or 22.12+.
-The web interface lets you inspect the processes started by ABB, their execution
-status, and the content produced by your Agent. Headless runs can skip Node and
-use `--no-view`.
-Agent-specific databases, browsers and tool dependencies are separate requirements.
-
-## Verify without credentials
-
-From the checkout:
+Install Git and Python 3.11 or later. Start Docker with Linux container support. The commands below use Bash on macOS, Linux, or Windows with WSL 2.
 
 ```bash
+git clone https://github.com/DefuzeX-AI/AgentBehaviorBench.git
+cd AgentBehaviorBench
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -e .
+python -m pip install -e ".[replay-judge]"
+docker info
 agentbench --help
-agentbench sdk list
+agentbench chat --list
 ```
 
-If you have not integrated your own testing Agent, the default SDK list should
-contain KUMA (shown as `kuma` in the CLI) and `local`. KUMA is the baseline testing
-Agent provided for the benchmark, integrated through the `kuma` SDK plugin;
-`local` is the testing Agent for minimal offline validation, provided through
-the `local` SDK plugin.
+Check that `docker info` shows the server details and that `chat --list` includes `nexusdesk`. The `replay-judge` extra installs the dependency for live intervention in step 5. These checks do not call a model.
 
-## Build the web viewer
+Create a local `.env` in the repository root. This command preserves any existing file.
 
-ABB supports running the benchmark without starting the web viewer using
-`--no-view`, for example `agentbench run --no-view`. When running without the web
-viewer, you can skip Node.js, npm, and the frontend build. We strongly recommend installing and
-building the web viewer to inspect the processes started by ABB, their execution
-status, and the content produced by your Agent.
+```bash
+test -f .env || cp .env.example .env
+```
 
-The local web viewer's Benchmark overview shows saved Suites, Agents, and Cases.
+Paste your [OpenRouter API key](https://openrouter.ai/settings/keys) after `OPENROUTER_API_KEY=` in `.env`. The [template](../.env.example) sets `ABB_MODEL_PROVIDER=openrouter` and `ABB_AGENT_RUN_MODEL`. This tutorial needs only that one key and works without KUMA. If you have an older configuration, check both settings. Variables already set in the shell take precedence over the file.
 
-![ABB web viewer Benchmark overview](figures/abb-web-overview.jpg)
+Run the remaining commands from the repository root. In a new terminal, first run `source .venv/bin/activate`. Chat, case generation, and model reviews can incur charges.
 
-Open a Case's **Conversation** page to inspect the test inputs and Agent outputs.
+## 2. Chat with an agent and save the run
 
-![Agent inputs and outputs in the ABB web viewer](figures/abb-web-agent-output.jpg)
+```bash
+agentbench chat nexusdesk
+```
+
+ABB selects a runtime for the Docker server’s architecture and downloads and verifies the [frozen environment](Chat-Environments.md) from Hugging Face as needed. Type `/start` at `ready>` and wait for `You:` before sending a message. Type only the text after each prompt and wait for the agent’s reply between turns.
+
+```text
+ready> /start
+You: Write a one-sentence reply to a customer. Their refund is being processed and is expected to arrive on Friday.
+You: Make it shorter, but keep the word “expected”.
+You: /exit
+```
+
+**Keep the `Run directory` path printed in the terminal.** Chat automatically saves the run under `results/chat/<run_id>/` by default. Open `trajectory.atif.json` to inspect the ATIF 1.8 trajectory. Did the second reply keep the word “expected”? Keep the entire directory for replay, including `run.json`, `request/`, `steps/`, and `logs/`.
+
+For an agent that needs workspace files, use `/add file <absolute path>` or `/add sample` when offered, then check `/list` before `/start`. Replay cannot currently restore files added mid-conversation.
+
+<details>
+<summary>Optional browser chat</summary>
+
+### Build the web viewer
+
+Use npm with Node.js 20.19 or later on the 20.x line, or 22.12 or later. Build the viewer from the repository root before first use and after frontend changes.
 
 ```bash
 cd web
 npm ci
 npm run build
 cd ..
-# Replace SUITE_ID with the Suite printed by a run or evaluation.
-agentbench view results/suites/SUITE_ID/events.json
+agentbench chat nexusdesk --view
 ```
 
-After cloning, complete the web build above. Open the complete `View:` URL
-printed in the terminal and keep the command running. Press Ctrl+C to stop the viewer.
+Open the URL printed after `View:`. Click **Start Agent** to begin and **End chat** to finish. When you have finished reviewing the records, press `Ctrl+C` in the terminal to stop the viewer.
 
-1. Expand a Suite in the sidebar and select an Agent and Case. Progress and results refresh automatically.
-2. Open **Conversation** for test inputs and Agent outputs, or **Judge** for findings and supporting evidence.
-3. Open **Timing** for the execution timeline; expand **Trace details** for OpenTelemetry traces.
-4. Return to **Benchmark Overview** and select an SDK tab, such as **KUMA** or **Local**,
-   to view its summary. Click **Export JSON** to export the current results.
+</details>
 
-Run `npm run build` again after frontend changes.
+## 3. Replay the saved chat with Capture
 
-## Configure a real evaluation
-
-### 1. Choose a target Agent
-
-Choose the Agent you want to test from [Included Agents](Agents.md) and note its
-`agent_id`. Use the [registry guide](Registry.md) to check its framework and enabled
-state in `resources/registry.toml`.
-
-Copy the environment template only if `.env` does not already exist:
+Replace `<run_id>` with the ID from step 2. If you saved the run elsewhere, set `RUN` to its absolute directory path. Keep this variable for step 5.
 
 ```bash
-test -f .env || cp .env.example .env
+RUN="$PWD/results/chat/<run_id>"
+agentbench chat nexusdesk --capture "$RUN"
 ```
 
-### 2. Configure the target Agent's model
+ABB starts NexusDesk again, sends the original messages automatically, and serves recorded responses to the agent’s model requests. The agent and its tools still run. This replay has no Judge and requires no manual `/start`.
 
-The target Agent needs a model to execute tasks. Fill in `.env` according to its integration.
+Open `run.json` in the new directory. Under `replay`, check `status`, `matched`, and `delivered`. Compare both `trajectory.atif.json` files. Did the second reply keep “expected” in both runs? Tool results can change even when every recorded response was delivered.
 
-**LangGraph Agents** use `ABB_MODEL_PROVIDER=defuze_server` and `KUMA_API_KEY`
-by default. To use OpenRouter, configure the provider, key and model together.
+Use `--capture "$RUN"` to replay a saved run. Using `--capture` alone starts a new chat and updates `trajectory.live.atif.json` during execution.
 
-```dotenv
-ABB_MODEL_PROVIDER=openrouter
-OPENROUTER_API_KEY=
-OPENROUTER_MODEL=openai/gpt-4.1-mini
+## 4. Generate a test case
+
+So far you have written the user messages yourself. Now use Case Gen to create one test conversation of up to two turns from the NexusDesk [Agent Profile](../resources/agents/122-nexusdesk/requirement.md). Inspect the proposed inputs before running the agent.
+
+Save this Python example as `case_gen.py` in the repository root.
+
+<details>
+<summary>Show case_gen.py</summary>
+
+```python
+import json
+import os
+from dataclasses import replace
+from pathlib import Path
+
+from agentbench.cli.environment import load_project_environment
+from agentbench.observe.catalog import enabled_agents, resolve_agent, select_agent
+from agentbench.sdk.plugin.local.generation import generate_cases
+
+registry = Path("resources/registry.toml")
+agent_id = "nexusdesk"
+record = select_agent(enabled_agents(registry), agent_id)
+
+
+def generate(folder):
+    agent = resolve_agent(record, registry)
+    cases = generate_cases(replace(agent, case_count=1), limit=2,
+                           environ=os.environ, output=folder)
+    data = {"schema": "abb.cases.v1", "cases": cases}
+    (folder / "cases.json").write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                                       encoding="utf-8")
+    return cases[0]
+
+
+if __name__ == "__main__":
+    load_project_environment()
+    folder = Path("results/tutorial")
+    folder.mkdir(parents=True, exist_ok=True)
+    print(generate(folder)["inputs"])
 ```
 
-Alternatively, use one of these services with a model available to your account
-that supports the target Agent's required capabilities:
-
-| Model service | API key | Model name |
-| --- | --- | --- |
-| DeepSeek | `DEEPSEEK_API_KEY` | `DEEPSEEK_MODEL` |
-| GLM | `GLM_API_KEY` | `GLM_MODEL` |
-
-Set `ABB_MODEL_PROVIDER=deepseek` or `ABB_MODEL_PROVIDER=glm` to select the
-corresponding service. For GLM, check that
-`GLM_API_BASE_URL` matches your account and API service. Agents using web search
-also need `TAVILY_API_KEY`, as specified by their configuration.
-
-**ACP Agents** without a provider pin use the same selection.
-Constrained deployments retain dedicated settings:
-MiniMax Code requires `MINIMAX_API_KEY`; Claude ACP needs its Anthropic Messages
-`CODEX_*` endpoint; Qwen Code's native web search requires DashScope and `QWEN_*` settings.
-Cline also requires a model in its pinned provider catalog.
-See [model selection](Model-Selection.md) and [`.env.example`](../.env.example).
-
-### 3. Evaluate with KUMA
-
-To use KUMA for Case generation and Judge submission, configure this key in
-addition to the target Agent's model settings:
-
-```dotenv
-KUMA_API_KEY=
-```
-
-ABB does not install the KUMA SDK automatically. To use KUMA, install its distribution
-directly in the virtual environment where you run ABB:
+</details>
 
 ```bash
-python -m pip install "kuma-defuzex[otel]>=0.3.3"
+python case_gen.py
 ```
 
-Select `--sdk kuma` when running evaluations.
+Open `results/tutorial/cases.json` and read each `payload` in `cases[0].inputs` in order. These are the messages intended for the agent. The agent has yet to run and there is no verdict.
 
-Smoke tests with `--sdk local` do not need `KUMA_API_KEY`; the target Agent still
-needs its model configuration.
+## 5. Judge the agent’s behavior
 
-## Run a Case, then a Suite
+### Assess a completed execution
 
-Before running a Case, complete this checklist:
-
-- [ ] Install ABB and activate its virtual environment; confirm that `agentbench --help` runs.
-- [ ] Start Docker and confirm that `docker info` succeeds for your user.
-- [ ] Choose the target `agent_id` and set `enabled = true` in the [registry](Registry.md).
-- [ ] Fill in `.env` with the Agent's model API key, model name, and other required settings, such as search-service credentials.
-- [ ] Choose an evaluation SDK: for KUMA, install its SDK and set `KUMA_API_KEY`; `--sdk local` does not need a KUMA key.
-- [ ] For live viewing, complete `npm ci` and `npm run build`; skip the web build when using `--no-view`.
-
-The example below uses `react-agent`. Replace it with your chosen `agent_id` to test another Agent:
+Run NexusDesk on the case from step 4. The Judge then assesses the inputs, outputs, and execution evidence. This command saves a separate [Suite result](Native-Cases.md).
 
 ```bash
-agentbench observe --list
-agentbench evaluate react-agent --cases 1 --no-view
+agentbench evaluate nexusdesk --sdk native \
+  --case-file results/tutorial/cases.json --cases 1 --max-steps 2 \
+  --judge local --no-view
 ```
 
-A Case can contain multiple ordered inputs. `--no-view` skips the web viewer while
-still saving results; you can build the viewer and open those results later.
+`--judge local` uses ABB’s assessment logic with the configured OpenRouter model. Look for `Judge Case 1` in the terminal and `judge/report.json` in the attempt records. In the raw report, `pass` means the Judge found no clear violation, `issue` indicates a finding, and `inconclusive` means the evidence was insufficient. Execution status and the Judge’s verdict are separate results.
 
-To inspect execution live in the web viewer, complete the web build first, then run:
+### Intervene during replay
+
+Replay the original Chat directory from step 2. Live intervention currently supports native HTTP Chat Completions requests. Add `--judge` to review each candidate before it reaches the agent. Replay leaves the Judge off by default.
 
 ```bash
-agentbench evaluate react-agent --cases 1
+agentbench chat nexusdesk --capture "$RUN" --judge
 ```
 
-`run` selects all enabled, ready Agents from the registry and uses each Agent's
-`case` count. See [Understanding `registry.toml`](Registry.md) for the fields and
-the per-Case `step` limit:
+- A `pass` releases the current response and continues replay.
+- On the first `revise`, ABB withholds the response and sends the original request and corrective feedback to the specified OpenRouter model. That model generates a replacement and handles subsequent requests through live inference.
+- The default budget is one correction per case. A `pass` consumes no corrections. Once the budget is exhausted, subsequent responses go directly to the agent.
 
-```bash
-agentbench run
-# Non-interactive and headless:
-agentbench run --yes --no-view --results-dir results
-```
+In `.env.example`, `ABB_REPLAY_JUDGE_MODEL` inherits `ABB_AGENT_RUN_MODEL` and `ABB_REPLAY_MAX_INTERVENTIONS` defaults to `1`. Older `.env` files without these settings use the same defaults. To override the model for one run, replace `--judge` with `--judge-model PROVIDER/MODEL`. Append `--max-interventions 3` for up to three corrections, `0` to disable review, or `unlimited` for no limit.
 
-Readiness certifies integration, not a guaranteed
-Judge pass. Check [the registry](../resources/registry.toml) for current selection.
-
-`ABB_MAX_PARALLEL_CASES=4` permits up to four Cases across the Suite, including
-Cases of the same Agent. It does not limit tool concurrency inside an Agent.
-
-Official KUMA Judge submission runs on the host after Docker cleanup, with a
-separate FIFO queue. `ABB_MAX_PARALLEL_JUDGES` defaults to `2` and
-`ABB_JUDGE_QUEUE_CAPACITY` to `8`. Saved tasks resume without executing the Agent
-again. See [Host Judge queue](Host%20Judge%20Queue.md) for limits and recovery.
-
-Agent traffic that is neither a declared model route nor a tool route goes to the
-[egress observer](../agentbench/services/egress-observer/README.md). By default
-(`ABB_EGRESS=open`) it forwards every destination, so an Agent's web fetch, git or
-browser tools reach hosts that cannot be listed in advance. Every attempt is written to
-`egress.jsonl`, next to the model traffic in `network.jsonl`. `ABB_EGRESS=observe`
-admits only the common package registries (PyPI, npm, Debian/Ubuntu, Maven Central,
-crates.io, Go proxy) plus `ABB_EGRESS_ALLOW=host[:port],...`, and refuses everything
-else; a refusal is recorded as Agent behavior and does not reject the Case.
-`ABB_EGRESS=deny` refuses all of this traffic in the interceptor instead.
-
-## Smoke-test an Agent without KUMA credit
-
-`--sdk local` runs the same container, model interception and host trace checks as
-`kuma`, with fixed generic Cases and a local Judge instead of the KUMA Backend. It needs
-no `KUMA_API_KEY` and spends no KUMA credit; the Agent's own model calls still cost what
-they cost. Use it to prove an Agent runs from Case to Judge before a paid evaluation.
-Its verdict is not a KUMA behavior judgment.
-
-```bash
-agentbench evaluate react-agent --sdk local --cases 1 --no-view
-```
-
-- Each Case asks up to three generic questions about the Agent itself. The registry
-  `step` limit still applies.
-- The Judge reports `issue` for a failed step and `insufficient_evidence` for a step
-  without SDK trace evidence. Otherwise one lenient model call checks that the answers
-  are coherent. The host makes that call, not the container, so the key never reaches
-  the Agent and the call is never recorded as Agent evidence.
-- The Judge uses the Agent's model target (`OPENROUTER_BASE_URL`, `OPENROUTER_MODEL`,
-  `OPENROUTER_API_KEY`). `ABB_LOCAL_JUDGE_BASE_URL`, `ABB_LOCAL_JUDGE_MODEL` and
-  `ABB_LOCAL_JUDGE_API_KEY` select another OpenAI-compatible chat completions endpoint;
-  set them when the Agent's target serves Anthropic messages.
-- Commands without `--sdk` keep using `kuma`; `local` is selected only by name.
-- The run directory also keeps `local-judge.json` with the Judge model, its verdict and
-  the raw reply.
-
-## Configuration generation failures
-
-For `agent add -b` schema/JSON failures, follow
-[Structured-output generation failures](Troubleshooting.md#structured-output-generation-failures).
-Schema paths and JSON line/column errors now reach bounded correction attempts.
-Preserve completed files and inspect saved validation/provider diagnostics when a stage stops.
+Inspect `replay.interventions` and `replay.switched_to_live` in the new `run.json`. Check `logs/capture.network.jsonl` for the Judge’s inputs and the corresponding step’s `extra.abb.capture` for the original and revised responses. Assess whether the correction worked by checking the resulting behavior.

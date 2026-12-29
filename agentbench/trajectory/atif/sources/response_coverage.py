@@ -55,46 +55,58 @@ def _split_declarations(models, observed):
             model["input"] = {**request, "messages": messages[:-len(tools)], "tools": tools}
 
 
-def check_responses(bundle, path):
-    if not path.is_file():
+def check_responses(bundle, path, *, records=None):
+    if records is None and not path.is_file():
         return
     available = Counter(_key(m.get("client_output") or m["output"]) for m in bundle.models)
     missing, unknown = [], []
     matched = 0
     inventories = {}
-    with path.open(encoding="utf-8") as stream:
-        for number, line in enumerate(stream, 1):
-            if not line.strip():
+    if records is None:
+        name = path.relative_to(bundle.root).as_posix()
+        def events():
+            with path.open(encoding="utf-8") as stream:
+                for index, line in enumerate(stream, 1):
+                    if line.strip():
+                        try:
+                            yield index, json.loads(line)
+                        except ValueError:
+                            yield index, None
+    else:
+        name = next((r["file"] for r in records if r["file"].endswith("network.jsonl")), None)
+        if not name:
+            return
+        def events():
+            return ((r["line"], r["raw"]) for r in records if r["file"] == name)
+    for number, event in events():
+        try:
+            if (bundle.builder_version >= 29 and event.get("event") == "llm_request"
+                    and event.get("run_id") == bundle.run.get("run_id")):
+                data = event.get("data")
+                request = data.get("payload") if isinstance(data, dict) else None
+                if isinstance(request, dict) and not data.get("truncated"):
+                    tools, messages = request.get("tools"), request.get("messages")
+                    if isinstance(tools, list) and tools and isinstance(messages, list):
+                        sizes = inventories.setdefault(len(messages) + len(tools), {})
+                        sizes.setdefault(len(tools), set()).add(_layout(messages, tools))
+            if event.get("event") != "llm_response":
                 continue
-            try:
-                event = json.loads(line)
-                if (bundle.builder_version >= 29 and event.get("event") == "llm_request"
-                        and event.get("run_id") == bundle.run.get("run_id")):
-                    data = event.get("data")
-                    request = data.get("payload") if isinstance(data, dict) else None
-                    if isinstance(request, dict) and not data.get("truncated"):
-                        tools, messages = request.get("tools"), request.get("messages")
-                        if isinstance(tools, list) and tools and isinstance(messages, list):
-                            sizes = inventories.setdefault(len(messages) + len(tools), {})
-                            sizes.setdefault(len(tools), set()).add(_layout(messages, tools))
-                if event.get("event") != "llm_response":
-                    continue
-                data = event["data"]
-                payload = data.get("client_payload")
-                key = _key(model_output(payload if payload is not None else data.get("payload")))
-            except (AttributeError, KeyError, TypeError, ValueError):
-                key = None
-            if key is None:
-                unknown.append(number)
-            elif available[key]:
-                available[key] -= 1
-                matched += 1
-            else:
-                missing.append(number)
+            data = event["data"]
+            payload = data.get("client_payload")
+            key = _key(model_output(payload if payload is not None else data.get("payload")))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            key = None
+        if key is None:
+            unknown.append(number)
+        elif available[key]:
+            available[key] -= 1
+            matched += 1
+        else:
+            missing.append(number)
     if inventories:
         _split_declarations(bundle.models, inventories)
     bundle.coverage["model_responses"] = {
-        "file": path.relative_to(bundle.root).as_posix(), "matched": matched,
+        "file": name, "matched": matched,
         "unmatched_lines": missing, "unverifiable_lines": unknown, "model_records": len(bundle.models),
     }
     if missing or unknown:

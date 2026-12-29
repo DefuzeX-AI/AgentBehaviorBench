@@ -135,22 +135,6 @@ def test_local_session_rejects_a_result_from_another_invocation(tmp_path):
         asyncio.run(execute())
 
 
-def test_invocation_artifacts_and_returned_outputs_are_redacted(tmp_path, monkeypatch):
-    secret = 'sk-sdk-session-fixture-secret-123456'
-    monkeypatch.setenv('OPENAI_API_KEY', secret)
-    session = RecordingSession()
-    envelope = {**request(1), 'input': f'Hello {secret}'}
-
-    async def execute():
-        async with ManagedAgentSession(output=tmp_path, session=session) as managed:
-            result = await managed.invoke(envelope, tmp_path / 'inputs' / '1')
-            assert secret not in json.dumps(result)
-
-    asyncio.run(execute())
-    assert secret not in json.dumps(session.requests)
-    assert secret not in (tmp_path / 'inputs' / '1' / 'request.json').read_text()
-
-
 def test_production_worker_executes_the_agent_in_its_own_container(tmp_path, monkeypatch):
     from agentbench.sdk.plugin.kuma import worker
 

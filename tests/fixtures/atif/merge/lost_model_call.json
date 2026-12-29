@@ -1,0 +1,54 @@
+{
+ "status": "partial",
+ "agent": "openclaw",
+ "steps": [
+  {
+   "source": "user",
+   "message": "Check stock.",
+   "sources": [
+    "acp"
+   ]
+  },
+  {
+   "source": "agent",
+   "message": "",
+   "sources": [
+    "network",
+    "trace"
+   ],
+   "tool_calls": [
+    [
+     "web_fetch",
+     [
+      "trace",
+      "acp"
+     ]
+    ]
+   ]
+  },
+  {
+   "source": "agent",
+   "message": "",
+   "sources": [
+    "network"
+   ],
+   "tool_calls": [
+    [
+     "exec",
+     [
+      "acp"
+     ]
+    ]
+   ]
+  },
+  {
+   "source": "agent",
+   "message": "Stock check interrupted.",
+   "sources": [
+    "acp"
+   ],
+   "kind": "acp_reply"
+  }
+ ],
+ "subagent_trajectories": []
+}

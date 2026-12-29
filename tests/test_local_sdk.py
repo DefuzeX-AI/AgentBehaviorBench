@@ -17,7 +17,7 @@ from agentbench.sdk.plugin.local.relay import JudgeModel, JudgeRelay, ask_model,
 from agentbench.sdk.plugins import resolve_sdk
 
 KEY = 'sk-local-judge-test-secret'
-MODEL_ENV = {'OPENROUTER_API_KEY': KEY, 'OPENROUTER_MODEL': 'glm-test',
+MODEL_ENV = {'OPENROUTER_API_KEY': KEY, 'ABB_AGENT_RUN_MODEL': 'glm-test',
              'OPENROUTER_BASE_URL': 'https://open.bigmodel.cn/api/coding/paas/v4'}
 
 
@@ -217,7 +217,7 @@ def test_judge_model_defaults_to_the_agent_target_and_accepts_overrides():
     ({**MODEL_ENV, 'OPENROUTER_BASE_URL': 'https://open.bigmodel.cn/api/anthropic/v1'}, 'Anthropic'),
     ({**MODEL_ENV, 'ABB_LOCAL_JUDGE_BASE_URL': 'http://judge.example/v1'}, 'HTTPS'),
     ({key: value for key, value in MODEL_ENV.items() if key != 'OPENROUTER_API_KEY'}, 'OPENROUTER_API_KEY'),
-    ({}, 'OPENROUTER_MODEL'),
+    ({}, 'ABB_AGENT_RUN_MODEL'),
 ])
 def test_judge_model_rejects_unusable_endpoints(environ, message):
     with pytest.raises(ValueError, match=message):
@@ -320,7 +320,7 @@ def test_local_runner_validates_both_models_before_building(tmp_path):
     from agentbench.sdk.plugin.local.benchmark import LocalContainerRunner
 
     registration = SimpleNamespace(agent_id='echo', path=tmp_path, case_count=1)
-    with pytest.raises(ProviderSelectionError, match='OPENROUTER_MODEL'):
+    with pytest.raises(ProviderSelectionError, match='ABB_AGENT_RUN_MODEL'):
         LocalContainerRunner(environ={}).validate_sdk(registration)
     runner = LocalContainerRunner(environ=MODEL_ENV)
     # No KUMA key and no requirement.md are needed.

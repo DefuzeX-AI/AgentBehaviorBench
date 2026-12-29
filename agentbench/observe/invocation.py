@@ -6,10 +6,11 @@ from .observers import DEFAULT_OBSERVERS
 
 
 class InvocationObservation:
-    def __init__(self, directory, session_id, framework, *, context=None):
+    def __init__(self, directory, session_id, framework, *, context=None, chat=False):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
-        self.store = TraceStore(self.directory / 'framework.jsonl', session_id, source='framework', context=context)
+        self.store = TraceStore(self.directory / 'framework.jsonl', session_id, source='framework',
+                                context=context, chat=chat)
         self.framework = framework
 
     @cached_property

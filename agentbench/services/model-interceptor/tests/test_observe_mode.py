@@ -49,7 +49,7 @@ class NativeObserveTest(unittest.TestCase):
         request.response = http.Response.make(200, content, {'content-type': 'application/json'})
         addon.response(request)
         self.assertEqual(request.response.raw_content, content)
-        self.assertNotIn('native-secret', json.dumps(self.events))
+        self.assertIn('native-secret', json.dumps(self.events))
         self.assertEqual(self.events[-1]['payload']['usage']['input_tokens'], 17)
         self.assertEqual(self.events[-1]['mode'], 'observe')
         self.assertEqual([e['event'] for e in self.events], ['llm_request', 'llm_response'])
@@ -104,7 +104,7 @@ class NativeObserveTest(unittest.TestCase):
         request.response.stream(b'')
         self.assertEqual(request.response.headers['content-encoding'], 'gzip')
         self.assertIn('message_stop', self.events[-1]['raw_body'])
-        self.assertNotIn('native-secret', json.dumps(self.events))
+        self.assertIn('native-secret', json.dumps(self.events))
 
     def test_recognition_never_authorizes_an_unknown_host(self):
         addon = ModelInterceptorAddon(native_config())

@@ -1,13 +1,12 @@
-from pathlib import Path
 import json
-from tests.atif_fixtures import fixture
+from tests.atif_fixtures import two_children, fixture
 from agentbench.trajectory.atif.export import build_export, export_run
 from agentbench.trajectory.atif.validation import walk
 from scripts.atif.acceptance import content_checks, verify
 
 
-def test_real_history_11_models_12_tools_two_distinct_children_and_59_checks():
-    root = Path(__file__).parent / "fixtures/atif/two_children"
+def test_synthetic_11_models_12_tools_two_distinct_children_and_59_checks(tmp_path):
+    root = two_children(tmp_path / "inventory")
     result, bundle = build_export(root, adapters=["deepagents"])
     doc = result.document
     assert result.validation["observed_models"] == 11

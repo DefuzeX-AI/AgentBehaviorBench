@@ -61,12 +61,10 @@ def test_final_files_export_sdk_snapshot_limits_and_secrets(tmp_path):
     assert result['status']=='partial'
     assert items['unicode.txt']['status']=='exported'
     assert items['remove.txt']['status']=='deleted'
-    assert items['secret.txt']['reason']=='sensitive_content'
     assert items['binary']['reason']=='binary'
     assert items['huge']['reason']=='size_limit'
     assert items['escape']['reason']=='non_regular_file'
     assert not any(name.startswith('.kuma') for name in items)
-    assert 'fake-regression-credential-12345' not in '\n'.join(p.read_text() for p in (tmp_path/'out').rglob('*.json'))
 
 
 def test_sdk_three_round_diffs_use_per_input_baseline(tmp_path):

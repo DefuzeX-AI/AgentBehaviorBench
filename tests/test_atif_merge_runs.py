@@ -1,13 +1,11 @@
-"""Recorded OpenClaw chat runs, trimmed to the rows the merge reads (``fixtures/atif/merge/README.md``).
-
-Each run's merged trajectory is compared with the reviewed outline stored beside it.
-"""
+"""Check synthetic ACP and OpenTelemetry exchanges against independent step outlines."""
 from datetime import datetime
 import json
 from pathlib import Path
 
 import pytest
 
+from tests.atif_merge_scenarios import Conversation, SCENARIOS
 from agentbench.trajectory.atif.attempt import declared_adapters
 from agentbench.trajectory.atif.export import build_export
 from agentbench.trajectory.atif.slim import check_pointers, stored_document
@@ -38,13 +36,15 @@ def merged(directory):
     return result, stored
 
 
-@pytest.mark.parametrize("name", sorted(path.name for path in RUNS.iterdir() if path.is_dir()))
-def test_a_recorded_run_merges_into_its_reviewed_outline(name):
-    result, stored = merged(RUNS / name)
-    expected = json.loads((RUNS / name / "expected.json").read_text(encoding="utf-8"))
+@pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda scenario: scenario.__name__)
+def test_synthetic_merge_outline(tmp_path, scenario):
+    conversation = Conversation()
+    scenario(conversation)
+    conversation.write(tmp_path)
+    result, stored = merged(tmp_path)
+    expected = json.loads((RUNS / f"{scenario.__name__}.json").read_text(encoding="utf-8"))
     assert {"status": result.validation["status"], **outline(stored)} == expected
-    # Every stored pointer still leads to a recorded line, and steps are dated in order.
-    check_pointers(stored, RUNS / name)
+    check_pointers(stored, tmp_path)
     for trajectory in (stored, *stored.get("subagent_trajectories", [])):
         dated = [datetime.fromisoformat(step["timestamp"].replace("Z", "+00:00")) for step in trajectory["steps"]]
         assert dated == sorted(dated)

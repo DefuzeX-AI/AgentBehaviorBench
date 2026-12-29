@@ -6,7 +6,7 @@ import pytest
 from agentbench.trajectory.atif.export import build_export
 from agentbench.trajectory.atif.hierarchy import resolve_hierarchy
 from agentbench.trajectory.atif.reader import read_evidence
-from agentbench.trajectory.atif.slim import stored_document
+from agentbench.trajectory.atif.slim import iter_pointers, stored_document
 from tests.atif_fixtures import event, lines, save, span
 
 
@@ -82,7 +82,7 @@ def test_medrax_links_by_identity_and_preserves_history(tmp_path):
     receipts = step["observation"]["results"]
     assert [r["source_call_id"] for r in receipts] == ["a", "b"]
     assert all(r["extra"]["abb"]["tool_id_protocol"] == "medrax_execute" for r in receipts)
-    assert {r["line"] for r in receipts[0]["extra"]["abb"]["evidence"]} == {6, 7, 8, 11}
+    assert {r["line"] for r in iter_pointers(receipts[0]["extra"]["abb"]["evidence"])} == {6, 7, 8, 11}
     old = read_evidence(tmp_path, builder_version=26)
     assert all(not t["tool_call_id"] for t in old.tools)
     assert all(not t["raw_records"][0]["data"].get("tool_call_id") for t in bundle.tools)

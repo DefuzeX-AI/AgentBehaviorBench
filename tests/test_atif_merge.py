@@ -118,3 +118,137 @@ def test_reply_text_is_cut_at_tool_calls_and_prompt_boundaries():
     merge(models, [], [], native)
     assert before["sources"] == after["sources"] == [TRACE, ACP]
     assert [ref["line"] for ref in after["evidence"] if ref["file"].endswith("acp-events.jsonl")] == [3, 4]
+
+
+def test_acp_preview_requires_one_verified_history_and_retains_provenance():
+    from agentbench.trajectory.association import _recover_reported_results
+
+    emission = wired("a", 1, calls=[("c", {"n": 1})])
+    body = [{"type": "content", "content": {"type": "text", "text": "abc"}}]
+    for args, text, expected in [('{"n":1}', "abc123", "abc123"), ('{"n":1}', "bcd", body),
+                                ('{"n":2}', "abc123", body), ('{"n":true}', "abc123", body)]:
+        result = dict(wired("b", 3), timestamp=moment(3))
+        emission["input"] = {}
+        result["input"] = {"messages": [
+            {"role": "assistant", "tool_calls": [{"id": "c", "function": {"name": "read", "arguments": args}}]},
+            {"role": "tool", "tool_call_id": "c", "content": text}]}
+        receipt = dict(tool("read", "c"), outputs=body, execution_status="succeeded",
+                       sources=[ACP], started_at=moment(2), ended_at=moment(4))
+        _recover_reported_results([receipt], [emission, result], version=31)
+        assert receipt["outputs"] == expected
+        assert bool(receipt.get("reported_chars")) == (expected != body)
+        assert (NETWORK in receipt["sources"]) == (expected != body)
+
+
+def test_acp_preview_ignores_pre_execution_messages_but_blocks_conflicting_results():
+    from agentbench.trajectory.association import _recover_reported_results
+
+    emission = dict(wired("a", 1, calls=[("c", {"n": 1})]), input={})
+    body = [{"type": "content", "content": {"type": "text", "text": "abc"}}]
+
+    def history(name, at, text):
+        return dict(wired(name, at), timestamp=moment(at), input={"messages": [
+            {"role": "assistant", "tool_calls": [{"id": "c", "function": {"name": "read", "arguments": '{"n":1}'}}]},
+            {"role": "tool", "tool_call_id": "c", "content": text}]})
+
+    for at, expected in [(1.5, "abc123"), (5, body)]:
+        receipt = dict(tool("read", "c"), outputs=body, execution_status="succeeded",
+                       sources=[ACP], started_at=moment(2), ended_at=moment(4))
+        records = [emission, history("b", 3, "abc123"), history("c", at, "other")]
+        _recover_reported_results([receipt], records, version=31)
+        assert receipt["outputs"] == expected
+
+
+def _preview_lifecycle(*, transitions, requests, version=32, emitter_scope=None):
+    emission = dict(wired("a", 1, calls=[("c", {"n": 1})]), input={}, **(emitter_scope or {}))
+    wire = [emission]
+    for i, (at, value, changes) in enumerate(requests):
+        arguments = changes.get("arguments", '{"n":1}')
+        past = {"id": "c", "function": {"name": changes.get("name", "read"), "arguments": arguments}}
+        wire.append(dict(wired(str(i), at), timestamp=moment(at), input={"messages": [
+            {"role": "assistant", "tool_calls": [past]}, {"role": "tool", "tool_call_id": "c", "content": value}]},
+            **changes.get("scope", {})))
+    updates = []
+    for i, (at, status) in enumerate(transitions, 1):
+        fields = {}
+        if status in ("completed", "failed"):
+            fields["content"] = [{"type": "content", "content": {"type": "text", "text": "abc"}}]
+        updates.append(report(at, i, sessionUpdate="tool_call" if i == 1 else "tool_call_update",
+                              toolCallId="c", status=status, **fields))
+    tools = []
+    merge([], tools, wire, updates, version=version)
+    tool, = tools
+    return tool
+
+
+def test_pending_history_is_excluded_even_when_it_arrives_after_the_first_acp_notification():
+    from agentbench.trajectory.atif.slim import tool_execution
+
+    states = [(2, "pending"), (4, "in_progress"), (6, "completed")]
+    history = [(3, "arbitrary interim text", {"arguments": '{"n":false}'}), (5, "abc123", {}), (7, "abc123", {})]
+    data = _preview_lifecycle(transitions=states, requests=history)
+    assert data["outputs"] == "abc123"
+    assert (data["started_at"], data["ended_at"]) == (moment(2), moment(6))
+    assert data["output_observed_at"] == moment(5)
+    assert data["reported_chars"] == 3
+    assert [ref["line"] for ref in data["evidence"]] == [1, 2, 3, 51]
+    stored = tool_execution("tool_execution", data, {"records": {data["id"]: data["evidence"]}})
+    assert stored["output_source"] == "model_request_tool_message"
+    assert stored["output_observed_at"] == moment(5)
+    legacy = _preview_lifecycle(transitions=states, requests=history, version=31)
+    assert legacy["outputs"][0]["content"]["text"] == "abc"
+    assert "output_observed_at" not in legacy
+
+
+def test_result_visibility_requires_both_an_executed_tool_and_a_verified_later_request():
+    states = [(2, "pending"), (4, "in_progress"), (6, "completed")]
+    requests = [(3, "abc interim", {}), (7, "abc full", {})]
+    for until in (1, 2):
+        tool = _preview_lifecycle(transitions=states[:until], requests=requests)
+        assert tool["execution_status"] == "not_observed" and tool["outputs"] is None
+    preview = _preview_lifecycle(transitions=states, requests=requests[:1])
+    assert preview["outputs"][0]["content"]["text"] == "abc"
+    final = _preview_lifecycle(transitions=states, requests=requests)
+    assert final["outputs"] == "abc full"
+    assert final["output_observed_at"] == moment(7) and "output_observed_at" not in preview
+    # Without a running event, the pending phase ends at the terminal report.
+    direct = _preview_lifecycle(transitions=[(2, "pending"), (6, "failed")], requests=requests)
+    assert direct["execution_status"] == "error" and direct["outputs"] == "abc full"
+
+
+def test_pending_state_does_not_relax_result_identity_or_conflict_checks():
+    states = [(2, "pending"), (4, "in_progress"), (6, "completed")]
+    for value, changes in [("other", {}), ("abc conflict", {}), ("abc full", {"arguments": '{"n":true}'}),
+                           ("abc full", {"name": "different"})]:
+        tool = _preview_lifecycle(transitions=states, requests=[(7, "abc full", {}), (8, value, changes)])
+        assert "output_observed_at" not in tool and NETWORK not in tool["sources"]
+    for scope in ({"native_session_id": "other"}, {"ambiguous_tool_ids": ["c"]}, {"identity_conflicts": ["conflict"]}):
+        tool = _preview_lifecycle(transitions=states, requests=[(7, "abc full", {})], emitter_scope=scope)
+        assert "output_observed_at" not in tool and NETWORK not in tool["sources"]
+
+
+def test_delayed_progress_cannot_replace_a_terminal_result_or_timestamp():
+    for state, outcome in (("completed", "succeeded"), ("failed", "error")):
+        updates = [report(1, 1, sessionUpdate="tool_call", toolCallId="c", status="pending"),
+                   report(2, 2, sessionUpdate="tool_call_update", toolCallId="c", status="in_progress"),
+                   report(3, 3, sessionUpdate="tool_call_update", toolCallId="c", status=state, content="reply"),
+                   report(4, 4, sessionUpdate="tool_call_update", toolCallId="c", status="in_progress",
+                          content="late output")]
+        tools = []
+        merge([], tools, [], updates)
+        item, = tools
+        assert item["execution_status"] == outcome
+        assert item["ended_at"] == moment(3) and item["outputs"] == "reply"
+        assert [ref["line"] for ref in item["evidence"]] == [1, 2, 3, 4]
+        assert acp_tool("s", "c", updates, version=31)["execution_status"] == "not_observed"
+
+
+def test_reused_call_id_does_not_inherit_an_earlier_completion():
+    done = report(1, 1, sessionUpdate="tool_call_update", toolCallId="c", status="completed", content="reply")
+    for change in ({"sessionUpdate": "tool_call"}, {"rawInput": {"path": "x"}}, {"status": "pending"}):
+        fields = {"sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "in_progress"}
+        later = report(2, 2, **{**fields, **change})
+        assert acp_tool("s", "c", [done, later])["execution_status"] == "not_observed"
+    later = report(2, 2, sessionUpdate="tool_call_update", toolCallId="c", status="in_progress")
+    later["data"]["input_id"] = "other"
+    assert acp_tool("s", "c", [done, later])["execution_status"] == "not_observed"

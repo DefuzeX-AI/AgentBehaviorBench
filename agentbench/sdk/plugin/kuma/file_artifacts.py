@@ -1,6 +1,5 @@
 """Retain bounded final changed files using the pinned SDK's snapshots."""
 from pathlib import Path
-from agentbench.observe.store import redact
 
 
 class ChangedFileExporter:
@@ -36,8 +35,7 @@ class ChangedFileExporter:
             if text is None:
                 item['reason'] = entry.text_omission_reason or entry.scan_error or 'content_unavailable'
                 continue
-            if (scan_sensitive_path(change.path) or scan_sensitive_text(text, location=change.path)
-                    or redact(text, self.files.secrets) != text):
+            if (scan_sensitive_path(change.path) or scan_sensitive_text(text, location=change.path)):
                 item['reason'] = 'sensitive_content'
                 continue
             filename = f"workspace-files/{entry.sha256.removeprefix('sha256:')}.json"

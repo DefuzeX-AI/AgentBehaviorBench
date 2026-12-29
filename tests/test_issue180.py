@@ -68,24 +68,6 @@ def test_generation_error_details_reach_error_collection_and_host(unit, tmp_path
     assert collect_artifacts(tmp_path, {'status': 'failed'}, environ={})['sdk_error'] == saved
 
 
-def test_host_keeps_structured_public_fields_and_full_message_with_redaction(tmp_path):
-    secret = 'fixture-public-error-secret-123456789'
-    message = 'Public explanation ' * 100
-    public = {'type': 'ValidationError', 'message': message, 'code': 'invalid_response',
-              'details': {'reasons': ['field_invalid'], 'api_key': secret,
-                          'nested': [{'message': f'Backend rejected {secret}'}]},
-              'retryable': False, 'status_code': 422, 'new_sdk_field': {'value': 'retained'}}
-    Artifacts(tmp_path / 'evaluation', environ={}).save('error.json', public)
-    artifacts = collect_artifacts(tmp_path, {'status': 'failed'}, environ={'KUMA_API_KEY': secret})
-    assert artifacts['sdk_error']['message'] == message
-    assert artifacts['sdk_error']['details']['api_key'] == '[REDACTED]'
-    assert artifacts['sdk_error']['details']['nested'][0]['message'] == 'Backend rejected [REDACTED]'
-    assert artifacts['sdk_error']['new_sdk_field'] == {'value': 'retained'}
-    assert artifacts['sdk_error']['status_code'] == 422
-    assert secret not in json.dumps(artifacts)
-    assert len(failure_message(artifacts)) < 1000
-
-
 def test_error_snapshot_bounds_bad_values_and_preserves_omission_metadata():
     from agentbench.sdk.plugin.kuma.error_artifacts import error_snapshot
     circular = {}

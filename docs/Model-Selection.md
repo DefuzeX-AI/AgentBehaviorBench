@@ -28,7 +28,7 @@ for permission checks, client settings and supported protocols.
 | Provider | Credential | Model | Optional base URL override |
 | --- | --- | --- | --- |
 | Defuze Server (default) | `KUMA_API_KEY` | `DEFUZE_MODEL` | `KUMA_BASE_URL` |
-| OpenRouter | `OPENROUTER_API_KEY` | `OPENROUTER_MODEL` | `OPENROUTER_BASE_URL` |
+| OpenRouter | `OPENROUTER_API_KEY` | `ABB_AGENT_RUN_MODEL` | `OPENROUTER_BASE_URL` |
 | DeepSeek (DS) | `DEEPSEEK_API_KEY` | `DEEPSEEK_MODEL` | `DEEPSEEK_BASE_URL` |
 | GLM | `GLM_API_KEY` | `GLM_MODEL` | `GLM_API_BASE_URL` |
 

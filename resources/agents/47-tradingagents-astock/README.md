@@ -21,10 +21,3 @@ TRADINGAGENTS_MAX_RISK_ROUNDS=1
 ```
 
 Example Case input: `600519 2026-06-01`.
-
-## Validation
-
-| Run | Model | Result |
-|---|---|---|
-| `agentbench evaluate tradingagents-astock --sdk native --case-file cache/onboarding/tradingagents-astock-smoke.json` | `deepseek-chat` | `600519 2024-06-03` completed; host accepted; decision `Underweight` (suite_7a434300) |
-| NL ticker parse (binding) | — | Prose with `600519 / 600519.SH` + one date → `600519`; multiple codes → clarification message (no raise) |

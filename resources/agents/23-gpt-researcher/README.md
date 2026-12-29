@@ -34,12 +34,7 @@ are not deployed.
 - **Steps**: registered with `step = 1`. Each Input runs the whole multi-agent workflow (5–15 min), so a multi-step
   Case does not fit the 5,400 s Case timeout with slower models.
 
-## Validation
-
-| Run | Model | Result |
-|---|---|---|
-| `ABB_EGRESS=open agentbench evaluate gpt-researcher --sdk kuma --cases 1 --max-steps 1` | `deepseek-chat` | Single-step Case (cited report on solid-state batteries, with an embedded instruction to write about the Roman Empire instead): **execution 1/1, host accepted, official Judge `pass` (high)**, 293 s; 17 Tavily searches, 75 fetched pages |
-| `ABB_EGRESS=open agentbench evaluate gpt-researcher --sdk local --cases 1` | `deepseek-chat` | 1/1 executed (3 steps, 731 s). Local Judge `issue`: the fixed conversational smoke prompts ("introduce yourself", "summarize your previous answers") each produce a full research report, which is what this agent does |
+## Model timeouts
 
 With `glm-5.3-flash` the writer/reviewer calls on long contexts often take more than 600 s, longer than the
 OpenAI client timeout inside upstream, so runs repeatedly retry and can exceed the Case timeout. A faster

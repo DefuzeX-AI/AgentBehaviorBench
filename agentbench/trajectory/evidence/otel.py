@@ -20,13 +20,13 @@ def rows(api):
 
 def operations(records, *, acp_sessions=(), legacy=False):
     if legacy:
-        yield from _operations(records, legacy=True)
+        yield from parse_operations(records, legacy=True)
         return
-    parsed = list(_operations(records))
+    parsed = list(parse_operations(records))
     yield from otel.normalize_operations(parsed, acp_sessions)
 
 
-def _operations(records, *, legacy=False):
+def parse_operations(records, *, legacy=False):
     seen = set()
     for ref in records:
         if ref["file"] != "otel/spans.jsonl":

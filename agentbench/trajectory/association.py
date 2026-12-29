@@ -24,7 +24,7 @@ from collections import Counter, defaultdict, deque
 from agentbench.observe.tool_links import compatible
 from .atif import BUILDER_VERSION
 from .evidence import ACP, NETWORK, TRACE
-from .evidence.acp import acp_tool, acp_tool_reports, reply_segments
+from .evidence.acp import acp_result_since, acp_tool, acp_tool_reports, reply_segments
 from .evidence.clock import clock, started
 from .evidence.network import history_matches
 from .evidence.otel import emitted_ids
@@ -142,14 +142,24 @@ def _text(record):
     return text.strip() if isinstance(text, str) else ""
 
 
-def _recover_reported_results(tools, network, *, version):
+def _reported_prefix(value):
+    """A single text block in an ACP result can be only a display preview."""
+    if isinstance(value, list) and len(value) == 1 and isinstance(value[0], dict):
+        block = value[0].get("content")
+        if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
+            return block["text"] or None
+
+
+def _recover_reported_results(tools, network, *, version, result_since=None):
     """A later request can record the result that a terminal ACP update omitted."""
     tool_counts = Counter(t.get("tool_call_id") for t in tools)
-    calls = [c for model in network for c in (model.get("client_output") or model["output"]).get("tool_calls") or []]
-    emitted = Counter(c.get("id") for c in calls)
-    by_id = {c.get("id"): c for c in calls}
+    calls = [(c, model) for model in network
+             for c in (model.get("client_output") or model["output"]).get("tool_calls") or []]
+    emitted = Counter(c.get("id") for c, _ in calls)
+    by_id = {c.get("id"): (c, model) for c, model in calls}
     missing = {t["tool_call_id"]: t for t in tools if t.get("tool_call_id")
-               and t.get("outputs") is None and ACP in t["sources"]
+               and (t.get("outputs") is None or version >= 31 and _reported_prefix(t.get("outputs")))
+               and ACP in t["sources"]
                and t.get("execution_status") in ("succeeded", "error")
                and emitted[t["tool_call_id"]] == tool_counts[t["tool_call_id"]] == 1}
     if not missing:
@@ -166,17 +176,39 @@ def _recover_reported_results(tools, network, *, version):
             call_id, value = message.get("tool_call_id"), message.get("content")
             if isinstance(call_id, str) and call_id in missing and value is not None:
                 tool = missing[call_id]
-                finished, requested = clock(tool.get("ended_at")), clock(model.get("timestamp"))
-                if finished and requested and finished["unix_nano"] <= requested["unix_nano"] and compatible(tool, model):
-                    if version >= 13 and not history_matches(messages, position, by_id[call_id]):
-                        conflicts.add(call_id)
+                call, emitter = by_id[call_id]
+                prefix = _reported_prefix(tool.get("outputs"))
+                # A result can already be in the consuming request while the
+                # terminal ACP card is in transit. An approval request cannot
+                # establish (or contradict) a result before execution.
+                since = tool.get("started_at" if prefix else "ended_at")
+                if version >= 32:
+                    if (not compatible(tool, emitter) or not compatible(model, emitter)
+                            or call_id in (emitter.get("ambiguous_tool_ids") or [])):
                         continue
-                    results[call_id].append((value, model["evidence"][0]))
+                    if prefix:
+                        since = (result_since or {}).get(call_id, since)
+                boundary, requested = clock(since), clock(model.get("timestamp"))
+                if not (boundary and requested and boundary["unix_nano"] <= requested["unix_nano"]
+                        and compatible(tool, model)):
+                    continue
+                if prefix and (not isinstance(value, str) or not value.startswith(prefix)):
+                    conflicts.add(call_id)
+                    continue
+                if version >= 13 and not history_matches(messages, position, call, strict=version >= 32 or bool(prefix)):
+                    conflicts.add(call_id)
+                    continue
+                results[call_id].append((value, model["evidence"][0], model["timestamp"]))
     for call_id, entries in results.items():
-        value, ref = entries[0]
-        if call_id not in conflicts and all(other == value for other, _ in entries):
+        value, ref, observed = entries[0]
+        if call_id not in conflicts and all(other == value for other, _, _ in entries):
             tool = missing[call_id]
+            prefix = _reported_prefix(tool.get("outputs"))
+            if prefix:
+                tool["reported_chars"] = len(prefix)
             tool.update(outputs=value, output_source="model_request_tool_message")
+            if version >= 32:
+                tool["output_observed_at"] = observed
             tool["evidence"].append(ref)
             tool["sources"].append(NETWORK)
 
@@ -185,11 +217,16 @@ def merge(models, tools, network, native, *, tool_ids=ToolIdAdapter(), version=B
           model_pairs=pair_models):
     """Fold the wire and ACP records into the exported ones, in place."""
     for record in models + tools:
+        if version >= 31 and record.get("sources") and not network:
+            # A second pass may only be adding ACP receipts to a delivered response.
+            continue
         record["sources"] = [TRACE]
     paired = set()
     for record, wire in model_pairs(models, network):
         paired.add(wire["id"])
         record["sources"] = [NETWORK, TRACE]
+        if version >= 31 and not record.get("call_id"):
+            record["paired_by_content"] = True
         record["call_id"] = record.get("call_id") or wire["call_id"]
         # Native spans can flatten provider-specific function declarations.
         # Keep the exact list from the already paired, complete request.
@@ -216,6 +253,12 @@ def merge(models, tools, network, native, *, tool_ids=ToolIdAdapter(), version=B
             used.add(matches[0])
             if matches[0] in aliases:
                 tool["acp_tool_call_id"] = matches[0][1]
+                if version >= 32 and matches[0] in tool_ids.verified_failures:
+                    # A successful span can carry a failed operation. Only
+                    # apply the outcome after the alias is unique both ways.
+                    tool["reported_statuses"] = {TRACE: tool["execution_status"],
+                                                 ACP: reports[matches[0]][-1]["data"]["update"]["status"]}
+                    tool["execution_status"] = "error"
                 if tool_ids.protocol:
                     tool["tool_id_protocol"] = tool_ids.protocol
                     tool["evidence"].extend(tool_ids.witnesses.get(matches[0], []))
@@ -227,7 +270,7 @@ def merge(models, tools, network, native, *, tool_ids=ToolIdAdapter(), version=B
         session, call_id = key[:2]
         if key in used or aliases.get(key, call_id) in known:
             continue
-        tool = acp_tool(session, call_id, events)
+        tool = acp_tool(session, call_id, events, version=version)
         if key in aliases:
             tool.update(acp_tool_call_id=call_id, tool_call_id=aliases[key])
             if tool_ids.protocol:
@@ -235,7 +278,13 @@ def merge(models, tools, network, native, *, tool_ids=ToolIdAdapter(), version=B
                 tool["evidence"].extend(tool_ids.witnesses.get(key, []))
         tools.append(tool)
     if version >= 12:
-        _recover_reported_results(tools, network, version=version)
+        result_since = {}
+        if version >= 32:
+            for key, events in reports.items():
+                cid = aliases.get(key, key[1])
+                # Reused IDs cannot identify a unique session from wire history.
+                result_since[cid] = None if cid in result_since else acp_result_since(events)
+        _recover_reported_results(tools, network, version=version, result_since=result_since)
     if version >= 24 and tool_ids.executions:
         tools.extend(tool_ids.executions(models, tools))
     for tool in tools:

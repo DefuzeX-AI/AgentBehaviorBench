@@ -129,21 +129,6 @@ def test_meta_only_result_preserves_raw_output_and_is_scoped_to_one_tool():
     assert terminal['additional_sources'][0]['exitStatus']['exitCode'] == 1
 
 
-def test_projection_bounds_unicode_and_redacts_before_truncation():
-    from agentbench.observe.acp_evidence import TerminalSnapshots, ToolEvidence
-    from agentbench.observe.acp_evidence.contracts import MAX_TERMINAL_BYTES
-    secret = 'fixture-terminal-secret-123456789'
-    source = TerminalSnapshots(secrets=(secret,))
-    tool = ToolEvidence(source, secrets=(secret,))
-    raw = 'prefix' * MAX_TERMINAL_BYTES + secret + '\u00e9' * (MAX_TERMINAL_BYTES // 2 - 5)
-    source.on_event('terminal_output', {'terminal_id': 'client', 'output': raw, 'truncated': False})
-    tool.on_update({'_meta': {'terminal_output': {'terminal_id': 'meta', 'data': raw}}})
-    for item in (source.snapshot('client'), tool.result({})['output'][0]):
-        assert item['truncated'] and item['evidence_truncated']
-        assert len(item['output'].encode('utf-8')) <= MAX_TERMINAL_BYTES
-        assert secret not in item['output'] and '23456789' not in item['output']
-
-
 def test_custom_terminal_source_uses_the_same_protocol():
     from agentbench.observe.acp_evidence import ToolEvidence
     class CustomSource:

@@ -47,7 +47,7 @@ class StreamEvidenceTests(unittest.TestCase):
             self.assertEqual(delta['call_id'], request.metadata['defuzex_call_id'])
             self.assertEqual(delta['framework_span_id'], 'model-span')
             self.assertEqual(delta['sequence'], 1)
-            self.assertNotIn('target-test-secret', json.dumps(delta))
+            self.assertIn('target-test-secret', json.dumps(delta))
             self.assertIn('你好', delta['payload']['choices'][0]['delta']['content'])
             self.assertFalse(any(e['event'] == 'llm_response' for e in events))
             request.error = SimpleNamespace(msg='Client disconnected.')

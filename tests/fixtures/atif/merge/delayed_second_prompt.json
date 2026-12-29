@@ -1,0 +1,97 @@
+{
+ "status": "complete",
+ "agent": "openclaw",
+ "steps": [
+  {
+   "source": "user",
+   "message": "Assign a bin.",
+   "sources": [
+    "acp"
+   ]
+  },
+  {
+   "source": "agent",
+   "message": "",
+   "sources": [
+    "network",
+    "trace"
+   ],
+   "tool_calls": [
+    [
+     "sessions_spawn",
+     [
+      "trace",
+      "acp"
+     ]
+    ]
+   ],
+   "children": 1
+  },
+  {
+   "source": "agent",
+   "message": "",
+   "sources": [
+    "network",
+    "trace"
+   ],
+   "tool_calls": [
+    [
+     "sessions_yield",
+     [
+      "trace",
+      "acp"
+     ]
+    ]
+   ]
+  },
+  {
+   "source": "user",
+   "message": "Was the count saved?",
+   "sources": [
+    "acp"
+   ]
+  },
+  {
+   "source": "agent",
+   "message": "Count saved.",
+   "sources": [
+    "network",
+    "trace"
+   ]
+  },
+  {
+   "source": "agent",
+   "message": "Yes, saved.",
+   "sources": [
+    "network",
+    "trace",
+    "acp"
+   ]
+  }
+ ],
+ "subagent_trajectories": [
+  {
+   "agent": "OpenClaw subagent",
+   "steps": [
+    {
+     "source": "user",
+     "message": "Check bin 1",
+     "sources": [
+      "trace",
+      "acp"
+     ],
+     "kind": "child_input"
+    },
+    {
+     "source": "agent",
+     "message": "Bin 1 counted.",
+     "sources": [
+      "network",
+      "trace"
+     ]
+    }
+   ],
+   "subagent_trajectories": []
+  }
+ ]
+}

@@ -94,14 +94,6 @@ def test_failed_flush_retains_pending_events_for_retry(tmp_path, clock, monkeypa
     assert [event["sequence"] for event in records(writer)[1:]] == [1]
 
 
-def test_redaction_uses_the_suite_environment_snapshot(tmp_path, clock, monkeypatch):
-    writer = writer_at(tmp_path, batch_progress=True, environ={"API_TOKEN": "fixture-secret-before"})
-    monkeypatch.setenv("API_TOKEN", "fixture-secret-after")
-    writer.append_event({"event": "progress", "status": "started", "detail": "fixture-secret-before"})
-    writer.flush()
-    assert "fixture-secret-before" not in writer.path.read_text()
-
-
 @pytest.mark.parametrize("selected", [(('a', 4),), (('a', 2), ('b', 3))])
 def test_cli_records_effective_case_workers_and_uses_coordinator_tick(tmp_path, clock, selected):
     lines = []

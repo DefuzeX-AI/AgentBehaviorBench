@@ -82,14 +82,27 @@ def evidence_report(bundle, graph, document):
         "raw_record_owners": raw_owners,
         "issues": [asdict(i) for i in graph.issues]}
     missing = sum(owner is None for owner in graph.owners.values())
+    gaps = None
+    if bundle.delivery is not None and bundle.builder_version >= 34:
+        # The same rule as the live writer, over the same issue codes.
+        from .contracts import evidence_gaps
+        delivery = bundle.delivery.metadata
+        codes = Counter([issue.code for issue in graph.issues] + [issue["code"] for issue in delivery["issues"]])
+        # The saved export reports an unanswered request as this issue.
+        codes.pop("unconfirmed_client_delivery", None)
+        gaps = evidence_gaps(codes, unresolved=len(delivery["pending_requests"]),
+                             unassigned=len(document.extra["abb"]["unassigned_records"]))
     report = {"official_schema_valid": True, "evidence_conserved": True,
-        "status": "partial" if graph.issues else "complete", "observed_models": len(bundle.models),
+        "status": "partial" if (graph.issues if gaps is None else gaps) else "complete",
+        "observed_models": len(bundle.models),
         "observed_tools": len(bundle.tools), "assigned_records": len(graph.owners) - missing,
         "unassigned_records": missing, "embedded_children": sum(1 for _ in walk(document)) - 1,
         "raw_records_preserved": len(raw_keys),
         "raw_assigned_records": raw_assigned, "raw_unassigned_records": len(raw_keys) - raw_assigned,
         "coverage_scope": "Recorded model/tool operations; auxiliary records are preserved without inventing execution identity",
         "issues": [asdict(i) for i in graph.issues]}
+    if gaps is not None:
+        report["gaps"] = gaps
     if bundle.coverage:
         report["coverage"] = bundle.coverage
     if bundle.builder_version >= 14:

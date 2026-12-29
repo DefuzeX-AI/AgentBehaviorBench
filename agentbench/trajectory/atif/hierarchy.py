@@ -1,5 +1,4 @@
 """One evidence-based execution ownership resolver."""
-from copy import deepcopy
 from agentbench.observe.artifact_paths import SESSION_OUTPUT
 from agentbench.observe.tool_links import SCOPE_KEYS, compatible, projected_links
 from .contracts import execution_key, ExecutionNode, ExecutionGraph, EvidenceIssue
@@ -44,6 +43,8 @@ def resolve_hierarchy(bundle, *, adapters=()):
     shared = bundle.auxiliary_artifacts.get(SESSION_OUTPUT + "/acp-summary.json") or {}
     root_sessions.add((shared.get("session") or {}).get("sessionId"))
     root_sessions.discard(None)
+    if bundle.delivery and not root_sessions:
+        root_sessions.update(bundle.delivery.sessions)
 
     def owner(span_id):
         path, cursor, nearest = set(), span_id, None
@@ -76,7 +77,7 @@ def resolve_hierarchy(bundle, *, adapters=()):
         proposed. Where callbacks are the step record, an exported span that
         matched none stays unowned unless a delegation adapter claims it."""
         # The wire and ACP records such a source merges in have no span either.
-        if (not bundle.exported_steps or record.get("span") or record.get("identity_conflicts")
+        if ((not bundle.exported_steps and not bundle.delivery) or record.get("span") or record.get("identity_conflicts")
                 or record.get("source") not in ("agent_native", "auto_instrumented", "wire", "acp")):
             return False
         session = record.get("native_session_id")
@@ -180,7 +181,9 @@ def resolve_hierarchy(bundle, *, adapters=()):
     for model in bundle.models:
         output = model.get("client_output") or model.get("framework_output") or model["output"]
         calls = output.get("tool_calls") or model["output"].get("tool_calls") or []
-        model_rows.append({**deepcopy(model), "execution_id": owners[model["id"]],
+        # Linkers read the nested evidence and only mutate their own link
+        # objects. Project top-level fields as for the tool rows below.
+        model_rows.append({**model, "execution_id": owners[model["id"]],
                            "emitted_tool_ids": [c["id"] for c in calls if c.get("id")]})
     tool_rows = [{**t, "execution_id": owners[t["id"]]} for t in bundle.tools if not t.get("nested_under_span")]
     relations = projected_links(model_rows, tool_rows, scope_keys=(*SCOPE_KEYS, "execution_id"))
@@ -194,5 +197,13 @@ def resolve_hierarchy(bundle, *, adapters=()):
                     "Model history contains the result but no execution receipt is linked", [mid, value["tool_call_id"]]))
             elif value["status"] not in ("exact", "structured_output"):
                 issues.append(EvidenceIssue("tool_" + value["status"], "Tool association is not exact", [mid, value["tool_call_id"]]))
+    if bundle.delivery:
+        # Delivery snapshots show an unlinked receipt as evidence, never as
+        # another assistant action. Validation still accounts for it once.
+        linked = {tid for values in relations.values() for link in values if link["status"] == "exact"
+                  for tid in link["interaction_ids"]}
+        for tool in bundle.tools:
+            if tool["id"] not in linked:
+                owners[tool["id"]] = None
     span_owners = {sid: owner(sid) for sid in bundle.spans}
     return ExecutionGraph(key.id, nodes, owners, accepted, relations, issues, facts, span_owners)

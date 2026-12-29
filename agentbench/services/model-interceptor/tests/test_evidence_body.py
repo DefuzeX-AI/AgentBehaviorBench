@@ -51,7 +51,7 @@ def test_observer_stream_forwarding_and_saved_evidence(tmp_path, encoding, compr
     forwarded = b"".join(flow.response.stream(wire[i:i+3]) for i in range(0,len(wire),3))
     observer.response(flow)
     assert forwarded == wire
-    assert (tmp_path / "request.response").read_bytes() == plain.replace(b"secret", b"******")
+    assert (tmp_path / "request.response").read_bytes() == plain
     meta = json.loads((tmp_path / "request.json").read_text())
     assert meta["complete"] and meta["received_bytes"] == len(wire)
     assert meta["body_representation"] == "decoded_redacted"

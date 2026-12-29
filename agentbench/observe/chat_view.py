@@ -44,9 +44,11 @@ def _now():
 
 class ChatController:
     def __init__(self, agent, *, output, environ, timeout=None, session_factory=ChatSession,
-                 preview=None):
+                 preview=None, capture=False):
         self.agent = agent
-        self.chat = session_factory(agent, output=output, environ=environ, timeout=timeout)
+        self.capture = capture
+        self.chat = session_factory(agent, output=output, environ=environ, timeout=timeout,
+                                    **({"capture": True} if capture else {}))
         self.lock = threading.RLock()
         self.turns = []
         self.phase = "preparing"
@@ -348,7 +350,19 @@ class ChatController:
             return {"status": "pending", "steps": 0}
         with self.lock:
             ended, run = self.phase == "ended", dict(self.run or self.chat.run or {})
-        signature = (ended, self._signature())
+        if self.capture and not ended:
+            from agentbench.capture.live import FILENAME
+            from .artifact_paths import artifact_file
+            try:
+                live = artifact_file(self.chat.directory, FILENAME)
+                stat = live.stat()
+            except FileNotFoundError:
+                return {"status": "pending", "steps": 0}
+            except (ValueError, OSError) as exc:
+                return {"status": "failed", "error": type(exc).__name__}
+            signature = (False, stat.st_size, stat.st_mtime_ns, stat.st_ino)
+        else:
+            signature = (ended, self._signature())
         cached_signature, cached = self._cached
         if cached_signature == signature:
             return cached
@@ -362,6 +376,9 @@ class ChatController:
                     self._cached = (signature, payload)
                     return payload
                 document, status = json.loads(saved.read_text(encoding="utf-8")), (run.get("atif") or {}).get("status")
+            elif self.capture:
+                document = json.loads(live.read_text(encoding="utf-8"))
+                status = "partial"
             else:
                 if not any(turn.get("answered_at") for turn in self.turns):
                     return {"status": "pending", "steps": 0}

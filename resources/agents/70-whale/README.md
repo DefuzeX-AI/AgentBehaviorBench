@@ -28,6 +28,3 @@ before launch. Keep credentials out of this directory and of evidence archives.
 tool egress, MCP services and LSP servers are not provisioned. Native tool and
 permission handling are unchanged. Configuration validation, real execution,
 Judge findings and certification are separate acceptance stages.
-
-See the [2026-10-26 closeout](evaluation/2026-10-26-closeout.md) for earlier slot
-numbering, synchronization checks and preserved historical evidence boundaries.

@@ -3,7 +3,7 @@ import asyncio
 from pathlib import Path
 from uuid import uuid4
 from .invocation import InvocationObservation
-from .store import atomic_json, json_value, redact
+from .store import atomic_json, json_value
 
 
 class HostObservation:
@@ -22,8 +22,7 @@ class HostObservation:
         self._save()
 
     def _save(self):
-        from .store import environment_secrets
-        atomic_json(self.directory / 'run.json', redact(json_value(self.metadata), environment_secrets()))
+        atomic_json(self.directory / 'run.json', json_value(self.metadata))
 
     async def invoke(self, running, test_input, config):
         self.step += 1
@@ -34,7 +33,7 @@ class HostObservation:
         observed = InvocationObservation(folder, self.run.run_id, self.agent.framework, context=context)
         store = observed.store
         secrets = store._secrets
-        atomic_json(folder / 'input.json', redact(json_value({'input_id': test_input.input_id, 'payload': test_input.payload}), secrets))
+        atomic_json(folder / 'input.json', json_value({'input_id': test_input.input_id, 'payload': test_input.payload}))
         result = {'schema': 'abb.result.v1', 'run_id': invocation_id, **context}
         try:
             store.record('execution_start', input=test_input.payload)
@@ -47,7 +46,7 @@ class HostObservation:
             store.record('execution_error', error_type=type(exc).__name__, error=str(exc))
             raise
         finally:
-            atomic_json(folder / 'result.json', redact(json_value(result), secrets))
+            atomic_json(folder / 'result.json', json_value(result))
             self.metadata['evidence_availability']['framework'] = {'status': 'available'}
             self._save()
 

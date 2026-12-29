@@ -183,6 +183,10 @@ class DockerRuntime:
         interception = InterceptionConfig.from_agent_dir(agent.path)
         from agentbench.runtime.interception.native_model import bind_model_routes
         interception = bind_model_routes(interception, config.model_target, config.model_metadata_paths)
+        if getattr(self._trace_sink, "replay_enabled", False) is True:
+            if (interception is None or interception.mode != "replace"
+                    or not isinstance(self._interceptor_images, LocalInterceptorImageProvider)):
+                raise ValueError("Replay requires replacement routing and a local replay-capable interceptor")
         if interception is not None and interception.mode == 'replace':
             # Validate the model service and credentials before enabling interception.
             from agentbench.runtime.interception.target_routing import resolve_target_routing
@@ -535,6 +539,22 @@ class DockerRuntime:
                 "--mount",
                 _bind_mount(config_file, "/run/secrets/interceptor_config"),
             ]
+            if getattr(self._trace_sink, "client_capture", False) is True:
+                command.extend(("-e", "ABB_CLIENT_CAPTURE=1"))
+                set_directory = getattr(self._trace_sink, "set_capture_directory", None)
+                if callable(set_directory):
+                    # Only the host writes per-call signals. The Agent shares the
+                    # network namespace, but never sees this interceptor mount.
+                    directory = secret_dir / "capture"
+                    directory.mkdir(mode=0o755)
+                    set_directory(directory)
+                    if getattr(self._trace_sink, "replay_enabled", False) is True:
+                        command.extend(("-e", "ABB_LOCAL_REPLAY=1"))
+                    target = "/run/abb-capture"
+                    command.extend((
+                        "--mount", _bind_mount(directory, target),
+                        "-e", f"ABB_CAPTURE_GATE_DIR={target}",
+                    ))
             # An Agent may explicitly route a private host-side tool service via
             # Docker's host-gateway alias. The declaration is opt-in and still
             # passes through the normal narrow tool-route policy.

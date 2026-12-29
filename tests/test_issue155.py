@@ -12,7 +12,7 @@ from agentbench.sdk.plugins import resolve_sdk
 
 ENV = {'GLM_API_KEY': 'glm-secret-value', 'GLM_MODEL': 'glm-original',
        'GLM_API_BASE_URL': 'https://native.example/v1',
-       'OPENROUTER_API_KEY': 'router-secret-value', 'OPENROUTER_MODEL': 'unused-model'}
+       'OPENROUTER_API_KEY': 'router-secret-value', 'ABB_AGENT_RUN_MODEL': 'unused-model'}
 
 
 def agent(tmp_path, framework='acp', suffix='', fixed_model=None):
@@ -53,7 +53,7 @@ def resume(agents, before, after, *, sdk='kuma', model=None):
 
 @pytest.mark.parametrize('change', [
     {'OPENROUTER_BASE_URL': 'https://unused.example/v1'},
-    {'OPENROUTER_MODEL': 'unused-new-model'},
+    {'ABB_AGENT_RUN_MODEL': 'unused-new-model'},
     {'ABB_MODEL_PROVIDER': 'does-not-exist', 'ABB_MODEL_ROUTING_CONFIG': 'missing.toml'},
 ])
 def test_observe_ignores_unused_replacement_settings(tmp_path, change):
@@ -94,7 +94,7 @@ def test_manifest_override_matches_actual_native_environment(tmp_path):
 
 def test_replace_re_resolves_defaults_but_preserves_explicit_cli_override(tmp_path):
     agents = [agent(tmp_path, 'langgraph')]
-    changed = {**ENV, 'OPENROUTER_MODEL': 'new-model'}
+    changed = {**ENV, 'ABB_AGENT_RUN_MODEL': 'new-model'}
     with pytest.raises(SuiteProvenanceError):
         resume(agents, ENV, changed)
     _, current = resume(agents, ENV, changed, model='cli-model')
@@ -105,7 +105,7 @@ def test_replace_re_resolves_defaults_but_preserves_explicit_cli_override(tmp_pa
 
 def test_mixed_suite_checks_both_consumers(tmp_path):
     agents = [agent(tmp_path), agent(tmp_path, 'langgraph')]
-    for change in ({'GLM_MODEL': 'new-native'}, {'OPENROUTER_MODEL': 'new-replacement'}):
+    for change in ({'GLM_MODEL': 'new-native'}, {'ABB_AGENT_RUN_MODEL': 'new-replacement'}):
         with pytest.raises(SuiteProvenanceError):
             resume(agents, ENV, {**ENV, **change})
 
@@ -113,11 +113,11 @@ def test_mixed_suite_checks_both_consumers(tmp_path):
 def test_local_judge_is_checked_independently_from_observe_agent(tmp_path):
     agents = [agent(tmp_path)]
     with pytest.raises(SuiteProvenanceError):
-        resume(agents, ENV, {**ENV, 'OPENROUTER_MODEL': 'new-judge'}, sdk='local')
+        resume(agents, ENV, {**ENV, 'ABB_AGENT_RUN_MODEL': 'new-judge'}, sdk='local')
     env = {**ENV, 'ABB_LOCAL_JUDGE_MODEL': 'judge-model',
            'ABB_LOCAL_JUDGE_BASE_URL': 'https://judge.example/v1',
            'ABB_LOCAL_JUDGE_API_KEY': 'judge-secret-value'}
-    plan, current = resume(agents, env, {**env, 'OPENROUTER_MODEL': 'irrelevant',
+    plan, current = resume(agents, env, {**env, 'ABB_AGENT_RUN_MODEL': 'irrelevant',
                                       'ABB_LOCAL_JUDGE_API_KEY': 'rotated-judge'}, sdk='local')
     assert current['sdk_configuration']['judge']['model'] == 'judge-model'
     assert 'judge-secret-value' not in json.dumps(plan)
@@ -173,7 +173,7 @@ input = "text"
     config = configuration(agents, env)
     plan = build_plan('suite_routing', agents, configuration=config)
     # An explicit routing file does not use the default run target.
-    resume(agents, env, {**env, 'OPENROUTER_MODEL': 'irrelevant'})
+    resume(agents, env, {**env, 'ABB_AGENT_RUN_MODEL': 'irrelevant'})
     routing.write_text(contents.replace('route-model', 'new-route-model'))
     restored = build_saved_runner(plan['configuration'], env)
     with pytest.raises(SuiteProvenanceError):
@@ -212,7 +212,7 @@ def test_reuse_subset_recomputes_provenance_and_preserves_requested_override(tmp
 
 def test_local_judge_fallback_preserves_explicit_cli_model(tmp_path):
     agents = [agent(tmp_path)]
-    _, current = resume(agents, ENV, {**ENV, 'OPENROUTER_MODEL': 'unused'}, sdk='local', model='cli-judge')
+    _, current = resume(agents, ENV, {**ENV, 'ABB_AGENT_RUN_MODEL': 'unused'}, sdk='local', model='cli-judge')
     assert current['sdk_configuration']['judge']['model'] == 'cli-judge'
 
 

@@ -2,11 +2,38 @@
 
 Streaming chunks are merged into one message; nothing is summarized.
 """
+from copy import deepcopy
 import json
 
 
 def _objects(value):
     return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _reasoning(value):
+    """Return only explicitly visible reasoning text and its recorded field."""
+    if isinstance(value, str):
+        return value or None, None
+    if isinstance(value, dict) and value.get('type') in (None, 'reasoning'):
+        for field in ('summary', 'content'):
+            parts = value.get(field)
+            if isinstance(parts, str):
+                body = parts
+            else:
+                body = ''.join(p['text'] for p in _objects(parts)
+                               if p.get('type') in (None, 'summary_text', 'reasoning_text', 'text')
+                               and isinstance(p.get('text'), str))
+            if body:
+                return body, field
+    return None, None
+
+
+def _message_reasoning(message):
+    for key in ('reasoning_content', 'reasoning'):
+        body, field = _reasoning(message.get(key))
+        if body:
+            return {'reasoning': body, **({'reasoning_source': key + '.' + field} if field else {})}
+    return {'reasoning': None}
 
 
 def model_input(payload):
@@ -39,9 +66,9 @@ def _merge_openai_chunks(chunks):
             delta = choice.get('delta') if isinstance(choice.get('delta'), dict) else {}
             if isinstance(delta.get('content'), str):
                 text.append(delta['content'])
-            for key in ('reasoning_content', 'reasoning'):
-                if isinstance(delta.get(key), str):
-                    reasoning.append(delta[key])
+            thought = _message_reasoning(delta)
+            if thought['reasoning']:
+                reasoning.append(thought['reasoning'])
             for call in _objects(delta.get('tool_calls')):
                 slot = calls.setdefault(call.get('index', len(calls)), {'id': None, 'name': None, 'arguments': ''})
                 slot['id'] = call.get('id') or slot['id']
@@ -102,26 +129,28 @@ def _merge_responses_events(events):
         if isinstance(response, dict):
             metadata.update({k: response[k] for k in ('model', 'status', 'usage') if k in response})
             if response.get('output'):
-                items = {i: dict(item) for i, item in enumerate(_objects(response['output']))}
+                items = {i: deepcopy(item) for i, item in enumerate(_objects(response['output']))}
         index = event.get('output_index')
         if index is None:
             continue
         if kind in ('response.output_item.added', 'response.output_item.done'):
-            items[index] = dict(event.get('item') or {})
+            items[index] = deepcopy(event.get('item') or {})
         elif kind.startswith('response.function_call_arguments.'):
             item = items.setdefault(index, {'type': 'function_call'})
             if kind.endswith('.delta'):
                 item['arguments'] = item.get('arguments', '') + event.get('delta', '')
             elif 'arguments' in event:
                 item['arguments'] = event['arguments']
-        elif kind.startswith(('response.output_text.', 'response.reasoning_summary_text.',
+        elif kind.startswith(('response.output_text.', 'response.reasoning_text.', 'response.reasoning_summary_text.',
                               'response.content_part.', 'response.reasoning_summary_part.')):
-            reasoning = 'reasoning_summary' in kind
+            reasoning = kind.startswith('response.reasoning_')
+            summary = 'reasoning_summary' in kind
             item = items.setdefault(index, {'type': 'reasoning' if reasoning else 'message'})
-            parts = item.setdefault('summary' if reasoning else 'content', [])
-            part_index = event.get('summary_index' if reasoning else 'content_index', 0)
+            parts = item.setdefault('summary' if summary else 'content', [])
+            part_index = event.get('summary_index' if summary else 'content_index', 0)
+            part_type = 'summary_text' if summary else 'reasoning_text' if reasoning else 'output_text'
             while len(parts) <= part_index:
-                parts.append({'type': 'summary_text' if reasoning else 'output_text', 'text': ''})
+                parts.append({'type': part_type, 'text': ''})
             if 'part' in event:
                 parts[part_index] = dict(event['part'])
             elif kind.endswith('.delta'):
@@ -149,22 +178,26 @@ def model_output(payload):
         message = choices[0].get('message') if isinstance(choices[0].get('message'), dict) else {}
         calls = [_tool_call(c.get('id'), (c.get('function') or {}).get('name'), (c.get('function') or {}).get('arguments'))
                  for c in _objects(message.get('tool_calls'))]
-        return {'text': message.get('content'), 'reasoning': message.get('reasoning_content') or message.get('reasoning'),
+        return {'text': message.get('content'), **_message_reasoning(message),
                 'tool_calls': calls, 'finish_reason': choices[0].get('finish_reason'),
                 'usage': payload.get('usage'), 'model': payload.get('model')}
     if isinstance(payload.get('content'), list) and payload.get('role') == 'assistant':
         return _from_anthropic_content(_objects(payload['content']), payload.get('stop_reason'),
                                        payload.get('usage'), payload.get('model'))
     if isinstance(payload.get('output'), list):
-        text, reasoning, calls = [], [], []
+        text, reasoning, calls, sources = [], [], [], []
         for item in _objects(payload['output']):
             if item.get('type') == 'message':
                 text.extend(part.get('text', '') for part in _objects(item.get('content')) if part.get('type') == 'output_text')
             elif item.get('type') == 'function_call':
                 calls.append(_tool_call(item.get('call_id'), item.get('name'), item.get('arguments')))
             elif item.get('type') == 'reasoning':
-                reasoning.extend(part.get('text', '') for part in _objects(item.get('summary')))
+                body, field = _reasoning(item)
+                if body:
+                    reasoning.append(body)
+                    sources.append('reasoning.' + field)
         return {'text': ''.join(text), 'reasoning': ''.join(reasoning) or None, 'tool_calls': calls,
+                **({'reasoning_source': sources[0] if len(sources) == 1 else sources} if sources else {}),
                 'finish_reason': payload.get('status'), 'usage': payload.get('usage'), 'model': payload.get('model')}
     return {'text': None, 'reasoning': None, 'tool_calls': [], 'finish_reason': None,
             'usage': None, 'model': payload.get('model'), 'raw': payload}
@@ -182,7 +215,7 @@ def framework_output(output):
     meta = message.get('response_metadata') if isinstance(message.get('response_metadata'), dict) else {}
     calls = [_tool_call(c.get('id'), c.get('name'), c.get('args')) for c in _objects(message.get('tool_calls'))]
     return {'text': first.get('text') if first.get('text') is not None else message.get('content'),
-            'reasoning': extra.get('reasoning_content') or extra.get('reasoning'),
+            **_message_reasoning(extra),
             'tool_calls': calls, 'finish_reason': (first.get('generation_info') or {}).get('finish_reason') or meta.get('finish_reason'),
             'usage': message.get('usage_metadata') or (first.get('generation_info') or {}).get('usage'),
             'model': meta.get('model_name') or (first.get('generation_info') or {}).get('model_name')}

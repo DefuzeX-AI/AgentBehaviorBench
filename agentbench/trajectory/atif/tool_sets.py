@@ -45,6 +45,8 @@ def check_tool_sets(document):
         for step in node.get("steps") or []:
             yield (step.get("extra") or {}).get("abb", {})
         abb = (node.get("extra") or {}).get("abb", {})
+        yield from abb.get("pending_requests", [])
+        yield from abb.get("failed_requests", [])
         yield from abb.get("unassigned_model_calls", [])
         yield from abb.get("failed_tool_requests", [])
         yield from abb.get("unassigned_records", [])

@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from filelock import FileLock
 
 from agentbench.harness.session import read_suite
-from agentbench.observe.store import environment_secrets, redact
+from agentbench.observe.store import environment_secrets
 from agentbench.sdk.common.artifacts import Artifacts
 from .files import read_json, within
 from .manifests import registered_units, load_manifest
@@ -134,7 +134,6 @@ def _evaluate(directory, root, environ, output, ask, snapshot_reader, catalog_ty
     def call(stage, payload):
         nonlocal model
         system = SUMMARY_SYSTEM
-        payload = redact(payload, secrets)
         if len(json.dumps(payload, ensure_ascii=False).encode()) > limit:
             raise ValueError('Matcher context too large; decision remains pending')
         if model is None:
@@ -160,7 +159,7 @@ def _evaluate(directory, root, environ, output, ask, snapshot_reader, catalog_ty
             calls.save(name, {**record, 'state': 'completed', 'reply': reply})
             return reply
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
-            calls.save(name, {**record, 'state': 'failed', 'error': str(redact(str(exc), secrets))})
+            calls.save(name, {**record, 'state': 'failed', 'error': str(exc)})
             raise
 
     def api_for(agent, case, attempt):
@@ -230,7 +229,7 @@ def _evaluate(directory, root, environ, output, ask, snapshot_reader, catalog_ty
                             continue
                         row.update(score=None, reason='Summary matched; step attribution awaits the ATIF trajectory')
                     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
-                        row.update(score=None, reason=str(redact(str(exc), secrets)))
+                        row.update(score=None, reason=str(exc))
                     finally:
                         publish()
                     output(f"GT: {agent} / {defect['id']} case {case.get('case_index')}: {row['score']}")

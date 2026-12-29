@@ -38,7 +38,7 @@ All writable state (workspace, data dir, `XDG_CONFIG_HOME`) is a fresh directory
 - `GLM_MODEL` (optional model label, default `glm-5`; ABB's model selection decides the model that
   answers), `ZHIPU_API_KEY` (intercepted credential; ABB injects a
   placeholder and substitutes the target key). Run ABB with the target model variables
-  (`OPENROUTER_API_KEY` / `OPENROUTER_BASE_URL` / `OPENROUTER_MODEL`) pointing at the model
+  (`OPENROUTER_API_KEY` / `OPENROUTER_BASE_URL` / `ABB_AGENT_RUN_MODEL`) pointing at the model
   under test.
 - No `TAVILY_API_KEY`: upstream omits `tavily_search`, so there is no web search.
 

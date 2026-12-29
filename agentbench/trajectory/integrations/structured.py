@@ -21,13 +21,16 @@ _SCHEMAS = {
 }
 
 
-def declared_schemas(target, agent_id):
+def declared_schemas(target, agent_id, *, version=0):
     config = (target.get("runtime") or {}).get("atif") or {}
     if "structured_outputs" in config:
         names = config["structured_outputs"]
         if not isinstance(names, list) or not all(isinstance(n, str) and n.strip() for n in names):
             raise ValueError("[atif] structured_outputs must be a list of schema names")
         return names
+    if version >= 31 and agent_id == "fx":
+        # The permission model returns a decision to the runtime.
+        return ("permission_decision",)
     return _SCHEMAS.get(agent_id, ())
 
 

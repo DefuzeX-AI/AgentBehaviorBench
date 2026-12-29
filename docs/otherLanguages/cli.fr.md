@@ -120,7 +120,7 @@ agentbench agent add SOURCE [OPTIONS]
 | `-c, --certify` | Valider l’intégration générée ou manuelle, l’inscrire puis lancer la certification. N’active pas -b implicitement. Défaut : désactivé. | `-c` |
 | `--registry PATH` | Choisir le registre des Agents ; par défaut : resources/registry.toml du projet. | `--registry resources/registry.toml` |
 | `--build-settings PATH` | Fichier TOML avec une table [build] remplaçant budgets et modèle de génération. Défaut : réglages fournis. Utiliser avec -b. | `--build-settings build-settings.toml` |
-| `--build-model MODEL` | Modèle OpenRouter pour la génération -b. Priorité : cette option, [build].model, OPENROUTER_BUILD_MODEL, OPENROUTER_MODEL. Sorties structurées requises. | `--build-model openai/gpt-4.1-mini` |
+| `--build-model MODEL` | Modèle OpenRouter pour la génération -b. Priorité : cette option, [build].model, OPENROUTER_BUILD_MODEL, ABB_AGENT_RUN_MODEL. Sorties structurées requises. | `--build-model openai/gpt-4.1-mini` |
 | `--answers PATH` | Réponses UTF-8 aux questions d’un plan précédent ; répéter -b avec ce fichier. Défaut : aucun fichier de réponses. | `--answers answers.txt` |
 | `--with-observe` | Avec -b, générer les champs interactifs pour observe. Défaut : désactivé ; refusé sans -b. | `--with-observe` |
 | `--agent-timeout SECONDS` | Avec -b, définir le délai d’exécution de l’Agent généré, en secondes positives finies ; défaut 300. Ce n’est pas le délai de génération. | `--agent-timeout 600` |

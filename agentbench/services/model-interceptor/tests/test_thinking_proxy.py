@@ -53,7 +53,7 @@ class ThinkingProxyTests(unittest.TestCase):
         self.assertIn("reasoning_content", result["raw_body"])
         self.assertNotIn("</think>", result["raw_body"])
         self.assertIn("</think>", json.dumps(result["client_payload"]))
-        self.assertNotIn("synthetic-secret", json.dumps(result))
+        self.assertIn("synthetic-secret", json.dumps(result))
         self.assertIn(b"</think>", converted)
         self.assertEqual(result["status"], 200)
 

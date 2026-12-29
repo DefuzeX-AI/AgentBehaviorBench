@@ -83,7 +83,7 @@ def upstream(tmp_path, intercept):
 
     try:
         yield SimpleNamespace(
-            environ={"OPENROUTER_API_KEY": "offline-mock-secret", "OPENROUTER_MODEL": "offline-mock",
+            environ={"OPENROUTER_API_KEY": "offline-mock-secret", "ABB_AGENT_RUN_MODEL": "offline-mock",
                      "OPENROUTER_BASE_URL": f"https://host.docker.internal:{server.server_port}/v1"},
             policy=MockTrustPolicy(), requests=requests,
         )

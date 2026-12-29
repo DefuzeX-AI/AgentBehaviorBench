@@ -17,7 +17,7 @@ permission may receive allow-once; permanent grants are never selected.
 
 ACP uses BBA's native observation path. The native command selects its own model,
 endpoint and authentication. BBA records redacted traffic without substituting a
-model key or providing local token-count replies. `--model` / `OPENROUTER_MODEL`
+model key or providing local token-count replies. `--model` / `ABB_AGENT_RUN_MODEL`
 do not select this Agent's model. The outer `network/rules.toml` scopes catalog
 and content-review access; unknown destinations remain blocked. See
 [network adaptation](network/README.md).

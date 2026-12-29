@@ -3,13 +3,13 @@ import time
 from uuid import uuid4
 from urllib.parse import parse_qsl
 from ..proxy.common import CommonInterceptor
-from ..observation import events
+from ..observation import client_response, events
 from ..observation.capture import ResponseCapture
 from ..registry import load_protocols, load_wires
 from ..routing.automatic import AutomaticModelRouter
 from ..error import ErrorCode, TargetRoutingError
 from ..contracts import StreamCompletionProtocol
-from ..security.redaction import redact, _secret_key
+from ..security.redaction import _secret_key
 
 
 class ObserveInterceptor(CommonInterceptor):
@@ -93,7 +93,7 @@ class ObserveInterceptor(CommonInterceptor):
                 flow.metadata['observe_recorded'] = True
                 self._capture_error(flow)
             return chunk  # No converter, framing change, synthetic SSE or error envelope.
-        flow.response.stream = stream
+        flow.response.stream = client_response.track_stream(self, flow, stream)
 
     def response(self, flow):
         if (flow.response is None or flow.metadata.get('observe_recorded')
@@ -108,6 +108,7 @@ class ObserveInterceptor(CommonInterceptor):
             except Exception:
                 self._capture_error(flow)
             finally:
+                client_response.record(self, flow)
                 if capture is not None:
                     capture.close()
 
@@ -122,8 +123,8 @@ class ObserveInterceptor(CommonInterceptor):
         protocol = self.protocols.get(flow.metadata.get('observe_protocol'))
         if protocol and not flow.metadata.get('source_grpc'):
             try:
-                body['payload'] = redact(protocol.decode_response(decoded,
-                    response.headers.get('content-type', '')), self.secrets)
+                body['payload'] = self._payload(protocol.decode_response(
+                    decoded, response.headers.get('content-type', '')))
             except Exception:
                 # Raw evidence is still available. Parsing is not model execution.
                 body['decode_status'] = 'unparsed'
@@ -143,7 +144,7 @@ class ObserveInterceptor(CommonInterceptor):
         for label, header in self.config.observation_headers.items():
             value = flow.request.headers.get(header)
             if value and len(value) <= 256 and all(ord(c) >= 32 for c in value):
-                fields[label] = redact(value, self.secrets)
+                fields[label] = self._payload(value)
         if flow.metadata.get('observation_purpose'):
             fields['native_purpose'] = flow.metadata['observation_purpose']
             fields['purpose_evidence'] = 'declared_tool_set'
@@ -176,28 +177,32 @@ class ObserveInterceptor(CommonInterceptor):
                 capture.close()
             return  # Egress handoffs are owned by the observer, including disconnects.
         try:
-            if flow.metadata.get('observe_recorded'):
-                return
+            recorded = flow.metadata.get('observe_recorded')
             flow.metadata['observe_recorded'] = True
             error = str(flow.error)
             client_closed = error.lower().startswith(('client disconnected', 'stream reset by client'))
-            if capture is not None and client_closed:
+            if capture is not None and client_closed and not recorded:
                 try:
                     content = capture.finish()
                 except Exception:
+                    client_response.record(self, flow, gap="transport_error")
                     self._capture_error(flow)
                     return
                 if self._complete_stream(flow, content):
+                    client_response.record(self, flow, client_closed_early=True)
                     try:
                         self._record_response(flow, content, client_closed_early=True)
                     except Exception:
                         self._capture_error(flow)
                     return
+            client_response.record(self, flow, gap="transport_error")
+            if recorded:
+                return
             name = ('tool_error' if flow.metadata.get('abb_tool') else
                     'model_auxiliary_error' if flow.metadata.get('observe_auxiliary') else 'llm_error')
             fields = self._tool_fields(flow) if flow.metadata.get('abb_tool') else self._fields(flow)
             events.emit(name, **fields, error_code='transport_error', source='native',
-                        error=redact(error, self.secrets))
+                        error=self._payload(error))
         finally:
             if capture is not None:
                 capture.close()

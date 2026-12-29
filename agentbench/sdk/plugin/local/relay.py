@@ -13,7 +13,6 @@ import urllib.request
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from agentbench.observe.store import redact
 from agentbench.runtime.interception import resolve_model_provider
 from agentbench.sdk.common.artifacts import Artifacts
 
@@ -65,7 +64,7 @@ def judge_model(environ):
         raise ValueError(f'The local Judge calls OpenAI-compatible chat completions, but {base} serves '
                          'Anthropic messages; set ABB_LOCAL_JUDGE_BASE_URL, _MODEL and _API_KEY')
     if not model:
-        raise ValueError('The local Judge needs a model: set ABB_LOCAL_JUDGE_MODEL or OPENROUTER_MODEL')
+        raise ValueError('The local Judge needs a model: set ABB_LOCAL_JUDGE_MODEL or ABB_AGENT_RUN_MODEL')
     if not key:
         raise ValueError(f'The local Judge needs an API key: set {credential}')
     return JudgeModel(base, model, key)
@@ -165,7 +164,6 @@ class JudgeRelay:
         except Exception as exc:
             # The container reports this as the Judge failure; the Run is not retried here.
             answer = {'schema': RESPONSE_SCHEMA, 'error': bounded(f'{type(exc).__name__}: {exc}', 500)}
-        answer = redact(answer, self.files.secrets)
         record.update(answer=answer, seconds=round(time.monotonic() - started, 3))
         try:
             write_shared(self.evaluation / RESPONSE, answer)

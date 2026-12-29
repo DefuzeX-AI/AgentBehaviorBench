@@ -194,7 +194,7 @@ def collect_artifacts(directory, host, *, environ=None):
         result['dependency_failure'] = dependency
     from .recovery import classify_failure
     result['recovery'] = classify_failure(result)
-    return redact(result, files.secrets)
+    return result
 
 
 def failure_message(artifacts):

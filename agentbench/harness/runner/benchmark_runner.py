@@ -372,8 +372,7 @@ class BenchmarkRunner:
 
 
 def _error_message(exc: Exception) -> str:
-    from agentbench.observe.store import environment_secrets, redact
-    return redact(str(exc), environment_secrets())
+    return str(exc)
 
 
 def _error_detail(exc: Exception) -> str:

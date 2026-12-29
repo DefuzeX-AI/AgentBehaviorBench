@@ -28,7 +28,7 @@ def _metrics(output):
             if type(usage.get(source)) is int and usage[source] >= 0:
                 values[target] = usage[source]
                 break
-    details = usage.get("prompt_tokens_details")
+    details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details")
     cached = details.get("cached_tokens") if isinstance(details, dict) else None
     if type(cached) is int and cached >= 0:
         values["cached_tokens"] = cached
@@ -43,7 +43,10 @@ def assemble_atif(bundle, graph, provenance):
     tools = {t["id"]: t for t in bundle.tools}
     attached, issues = set(), graph.issues
     clocks = SpanTimes(bundle, issues)
-    tool_sets = ToolSets() if bundle.builder_version >= 29 else None
+    delivery = bundle.delivery
+    # Client request slots carry their own deduplicated inventories, including
+    # those belonging to requests which have not returned yet.
+    tool_sets = ToolSets() if bundle.builder_version >= 29 and not delivery else None
 
     def operation_time(record):
         native = [r for r in record.get("agent_otel", []) if r.get("start_time") and r.get("unix_nano")]
@@ -68,18 +71,18 @@ def assemble_atif(bundle, graph, provenance):
 
     def order(record, timing):
         # Without a clock the original source line still preserves local order.
-        first = min((ref["file"], ref["line"]) for ref in record["evidence"])
+        first = min(((ref["file"], ref["line"] or 0) for ref in record["evidence"]), default=("", 0))
         return (0, timing["unix_nano"], first) if timing else (1, 0, first)
 
     revision = provenance.get("agent_revision") or "unknown"
-    if revision == "unknown":
+    if revision == "unknown" and not bundle.streaming:
         issues.append(EvidenceIssue("missing_agent_revision", "No frozen revision in historical evidence"))
     delegation_by_tool = {}
     for link in graph.delegations:
         delegation_by_tool.setdefault(link.tool_id, []).append(link)
 
     frozen = (bundle.target.get("runtime") or {}).get("atif") or {}
-    show_unassigned = bundle.exported_steps or (
+    show_unassigned = bool(delivery) or bundle.exported_steps or (
         bundle.source == "langfuse" and provenance.get("builder_version", 0) >= 13
         and frozen.get("unassigned_steps") is True)
 
@@ -89,7 +92,7 @@ def assemble_atif(bundle, graph, provenance):
         A visible orphan stands in the root without acquiring root ownership."""
         owner = graph.owners[record["id"]]
         noted = {"sources": list(record["sources"])} if record.get("sources") else {}
-        if owner is None and show_unassigned:
+        if owner is None and show_unassigned and (not delivery or record["kind"] == "model"):
             return graph.root_id, {**noted, "owner": "unknown"}
         return owner, noted
 
@@ -105,12 +108,13 @@ def assemble_atif(bundle, graph, provenance):
             continue
         output = model.get("client_output") or model["output"]
         call_output = model.get("client_output") or model.get("framework_output") or output
-        calls, observations = [], []
+        calls, observations, malformed = [], [], []
         if model.get("terminal_failure"):
             noted["terminal_failure"] = model["terminal_failure"]
         for call in call_output.get("tool_calls") or output.get("tool_calls") or []:
             if not call.get("id") or not call.get("name") or not isinstance(call.get("arguments"), dict):
                 issues.append(EvidenceIssue("incomplete_tool_call", "Tool call cannot be represented as complete ATIF arguments", [model["id"]]))
+                malformed.append(call)
                 continue
             executed, annotation = [], {}
             for relation in graph.tool_relations[model["id"]]:
@@ -134,6 +138,9 @@ def assemble_atif(bundle, graph, provenance):
         if (bundle.builder_version >= 28 and model.get("source") == "wire" and timing
                 and timing != model.get("clock") and not model.get("agent_otel") and not model.get("span")):
             noted["timing"] = {"basis": "network_request", "network_request": model["timestamp"]}
+        if malformed and bundle.builder_version >= 34:
+            # ATIF arguments must be an object. Keep the recorded call beside the step.
+            noted["malformed_tool_calls"] = malformed
         step = Step(step_id=1, source="agent", timestamp=timing["start_time"] if timing else None,
             message=text(output.get("text")), reasoning_content=reasoning if isinstance(reasoning, str) else None,
             model_name=model["output"].get("model") or model["input"].get("model"),
@@ -143,7 +150,7 @@ def assemble_atif(bundle, graph, provenance):
         pending[owner].append((order(model, timing), model["id"], step))
     for tool in bundle.tools:
         owner, noted = placed(tool)
-        if owner is None or tool["id"] in attached:
+        if owner is None or tool["id"] in attached or delivery:
             continue
         timing = operation_time(tool)
         pending[owner].append((order(tool, timing), tool["id"],
@@ -156,7 +163,24 @@ def assemble_atif(bundle, graph, provenance):
     from .timeline import timeline_steps
     # Merged records share one timeline; without every prompt's start the
     # identifier-based turn placement stands.
-    root_rows = timeline_steps(bundle, pending[graph.root_id], issues) if bundle.exported_steps else None
+    if delivery:
+        # Request arrival fixes the slot for both saved and open captures.
+        by_id = {rid: (nid, step) for nid, items in pending.items() for _, rid, step in items}
+        callers = {m["call_id"]: by_id[m["id"]][0] for m in bundle.models if m["id"] in by_id}
+        for items in pending.values():
+            items.clear()
+        for index, item in enumerate(delivery.timeline):
+            if isinstance(item, dict):
+                cid = item["extra"]["abb"].get("call_id")
+                nid, step = callers.get(cid, graph.root_id), Step(step_id=1, **item)
+            elif item in by_id:
+                nid, step = by_id[item]
+            else:
+                continue
+            pending[nid].append(((0, index, ()), "", step))
+        root_rows = [step for _, _, step in pending[graph.root_id]]
+    else:
+        root_rows = timeline_steps(bundle, pending[graph.root_id], issues) if bundle.exported_steps else None
     if root_rows is None:
         root_rows = root_steps(bundle, pending[graph.root_id], issues, clocks)
     pending[graph.root_id] = [((0, i, ()), "", step) for i, step in enumerate(root_rows)]
@@ -172,7 +196,7 @@ def assemble_atif(bundle, graph, provenance):
                                **({"sources": list(spawn["sources"])} if spawn else {})}})))
         owned_models = sorted((m for m in bundle.models if graph.owners[m["id"]] == nid),
                               key=lambda m: order(m, operation_time(m)))
-        if owned_models:
+        if owned_models and not delivery:
             first = owned_models[0]["input"]
             systems = [m.get("content") for m in first.get("messages") or []
                        if isinstance(m, dict) and m.get("role") in ("system", "developer")]
@@ -210,7 +234,7 @@ def assemble_atif(bundle, graph, provenance):
                     tool_sets.attach_model(abb, abb["model_record"])
         if bundle.builder_version >= 28:
             from .model_context import project_inputs
-            project_inputs(steps)
+            project_inputs(steps, agent_id=bundle.run.get("agent_id") if delivery else None, bundle=bundle)
         children = [build(cid, {*ancestors, nid}) for cid, child in sorted(graph.nodes.items())
                     if child.parent_id == nid and cid in valid_nodes]
         extra = {"execution": asdict(node)}
@@ -220,12 +244,20 @@ def assemble_atif(bundle, graph, provenance):
             extra.update(source=bundle.source, provenance=provenance, invocations=bundle.inputs,
                 unassigned_records=[unassigned(r) for r in bundle.models + bundle.tools if placed(r)[0] is None],
                 native_events=bundle.native_events, issues=[asdict(i) for i in issues])
+            if delivery:
+                extra["delivery"] = delivery.metadata
+                # The graph stays in the bundle. Keep compact native ancestry
+                # beside the steps so a consumer can follow delegation evidence.
+                if bundle.spans:
+                    extra["span_links"] = [
+                        {k: span[k] for k in ("id", "parent", "kind", "name", "native_id", "tool_call_id")
+                         if span.get(k) is not None} for span in bundle.spans.values()]
             if bundle.unassigned_agent_spans:
                 extra["unassigned_agent_spans"] = bundle.unassigned_agent_spans
-            extra["raw_records"] = bundle.raw_records
+            extra["raw_records"] = [] if bundle.streaming else bundle.raw_records
             extra["auxiliary_artifacts"] = bundle.auxiliary_artifacts
             extra["delegation_facts"] = graph.delegation_facts
-            if bundle.builder_version >= 28:
+            if bundle.builder_version >= 28 and not delivery:
                 from .wire_supplement import wire_supplement
                 failed = []
                 unmatched = wire_supplement(bundle, tool_sets, failed)

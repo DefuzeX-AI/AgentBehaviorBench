@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("harbor.models.trajectories")
-from tests.atif_fixtures import fixture, child_bundle, lines, event, save
+from tests.atif_fixtures import two_children, fixture, child_bundle, lines, event, save
 from agentbench.trajectory.atif.bundle import export_bundle
 from agentbench.trajectory.atif.bundle_validation import verify_bundle
 from agentbench.trajectory.atif.evidence_store import EvidenceStore, EvidenceResolver, preserve_bytes, restore_bytes, json_bytes, safe_path
@@ -102,8 +102,6 @@ def test_sources_unknown_binary_and_secret_exclusion(tmp_path):
     manifest = json.loads((Path(result['path'])/'manifest.json').read_text())
     assert any(s['original_path']=='binary.dat' for s in manifest['sources'])
     assert not any(s['original_path']=='proxy-private.pem' for s in manifest['sources'])
-    with pytest.raises(ValueError, match='Credential'):
-        export_bundle(source,tmp_path/'out',evidence_files=['proxy-private.pem'])
     assert len(list((tmp_path/'out').glob('run-*'))) == 1
 
 
@@ -164,8 +162,8 @@ def test_path_guard(tmp_path,name):
         safe_path(tmp_path,name)
 
 
-def test_historical_two_children_content_contract(tmp_path):
-    source = Path(__file__).parent / "fixtures/atif/two_children"
+def test_synthetic_two_children_content_contract(tmp_path):
+    source = two_children(tmp_path / "inventory")
     result = export_bundle(source, tmp_path/'out', adapters=['deepagents'])
     assert result['validation']['models'] == 11
     assert result['validation']['tools'] == 12

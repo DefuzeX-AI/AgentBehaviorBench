@@ -4,7 +4,8 @@ The host starts the Agent's worker image once, with the chat worker as its
 command, and exchanges turns through the mailbox in
 ``agentbench.runtime.agentcontainer.mailbox``. The attempt directory uses the
 SDK step layout (request/, steps/NNNN/, otel/, logs/), and the ATIF trajectory
-is derived after the container stops and host trace validation ran.
+is derived after the container stops and host trace validation ran. Optional
+capture adds an independent, incremental trajectory while the chat is running.
 """
 from __future__ import annotations
 
@@ -18,11 +19,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from agentbench.capture.live.store import ChatTraceStore
 from agentbench.runtime.agentcontainer import mailbox
 from agentbench.runtime.agentcontainer.config import runtime_type, execution_strategy, tomllib
 from agentbench.runtime.docker import DockerRuntime
 from agentbench.runtime.source import prepare_agent_source
-from .store import TraceStore, atomic_json, summarize
+
+from .store import atomic_json, summarize
 
 EXIT_COMMANDS = frozenset({"/exit", "/quit"})
 ADD_USAGE = "Usage: /add file <absolute path>  (a file or a folder)"
@@ -67,6 +70,8 @@ def record_paths(directory):
     entries = [
         ("Run status", "run.json"),
         ("ATIF trajectory", "trajectory.atif.json"),
+        ("Live ATIF snapshot", "trajectory.live.atif.json"),
+        ("Agent-facing responses", "logs/client_responses"),
         ("Turn requests", "request/turns"),
         ("Agent target snapshot", "request/target.json"),
         ("Execution environment", "request/execution-environment.json"),
@@ -90,7 +95,8 @@ def record_paths(directory):
 class ChatSession:
     """One Agent container and Agent session for the lifetime of a chat."""
 
-    def __init__(self, agent, *, output, environ, timeout=None, runtime_factory=DockerRuntime, poll=0.2):
+    def __init__(self, agent, *, output, environ, timeout=None, runtime_factory=DockerRuntime, poll=0.2,
+                 capture=False, replay=None):
         self.agent = agent
         self.output = Path(output)
         self.environ = dict(environ)
@@ -102,6 +108,9 @@ class ChatSession:
         self.run = None
         self.staged = []  # StagedPath items copied in before the Agent starts
         self._policy = None
+        self.capture = capture or replay is not None
+        self.replay = replay
+        self.live = self.trace = None
 
     # -- before the Agent starts ----------------------------------------------
     @property
@@ -201,11 +210,29 @@ class ChatSession:
         (directory / "logs").mkdir()
         self.run = {"schema": "abb.chat.run.v1", "run_id": run_id, "agent_id": agent.agent_id,
                     "status": "running", "turns": self.turns}
+        if self.capture:
+            self.run["live_atif"] = {"status": "running", "path": "trajectory.live.atif.json"}
         atomic_json(directory / "run.json", self.run)
         from agentbench.trajectory.metadata import capture_target
         atomic_json(self.inputs / "target.json", capture_target(agent.path))
-        store = TraceStore(directory / "logs/network.jsonl", run_id, source="interceptor", environ=self.environ)
-        runtime = self.runtime_factory(environ=self.environ, trace_sink=store, artifact_root=directory,
+        if self.capture:
+            from agentbench.capture.live.writer import LiveWriter
+            self.live = LiveWriter(directory, run_id, agent.agent_id, self.environ)
+        self.trace = ChatTraceStore(directory, run_id, self.environ, self.live)
+        if self.replay is not None:
+            from agentbench.capture.replay.runtime.adapters import prepare_worker
+            argv = prepare_worker(self.replay, self.inputs, argv)
+            self.live.replay = self.replay
+            self.trace.replay_enabled = True
+        try:
+            return self._launch(agent, directory, run_id, argv)
+        except BaseException:
+            if self.live:
+                self.live.close()
+            raise
+
+    def _launch(self, agent, directory, run_id, argv):
+        runtime = self.runtime_factory(environ=self.environ, trace_sink=self.trace, artifact_root=directory,
                                        timeout_sec=self.timeout, run_id=run_id)
         self.turn_timeout = runtime.invocation_timeout(agent)
         options = {}
@@ -236,7 +263,8 @@ class ChatSession:
     def send(self, value):
         """Deliver one turn and wait for the Agent's result envelope."""
         number = len(self.turns) + 1
-        mailbox.post(mailbox.turn_path(self.inputs, number), mailbox.turn(number, value))
+        with self.trace.post_turn(number, value):
+            mailbox.post(mailbox.turn_path(self.inputs, number), mailbox.turn(number, value))
         folder = mailbox.step_directory(self.directory, number)
         turn = {"turn": number, "status": "running", "directory": folder.relative_to(self.directory).as_posix()}
         self.turns.append(turn)
@@ -251,6 +279,8 @@ class ChatSession:
             time.sleep(self.poll)
         result = json.loads(path.read_text(encoding="utf-8"))
         turn["status"] = result.get("status")
+        if self.live is not None:
+            self.live.turn_end(number)
         return result
 
     def add_path(self, source, directory=None):
@@ -330,9 +360,21 @@ class ChatSession:
                     self.session.close()
                 except Exception as exc:  # noqa: BLE001
                     status, error = "failed", error or f"Container cleanup failed: {exc}"
+                if self.live:
+                    run["live_atif"] = self.live.close()
                 atomic_json(self.directory / "diagnostics.json", {
                     "returncode": self.session.returncode, "stdout": self.session.stdout,
                     "stderr": self.session.stderr})
+        elif self.live:
+            run["live_atif"] = self.live.close()
+        if self.trace:
+            run["client_responses"] = self.trace.summary()
+        if self.replay is not None:
+            run["replay"] = self.replay.summary()
+            # An unverified replay ran to its end. Only its reply routing is in doubt.
+            if run["replay"]["status"] == "partial":
+                status = "failed" if status != "interrupted" else status
+                error = self.replay.failure or error or "Incomplete replay"
         if pending:
             self.turns[-1]["status"] = "interrupted" if status == "interrupted" else "failed"
         run["status"] = status
@@ -342,7 +384,10 @@ class ChatSession:
         run["trace_summary"] = summarize(self.directory)
         if self.turns:
             from agentbench.trajectory.atif import attempt
-            run["atif"] = attempt.write(self.directory, run=run, environ=self.environ)
+            capture = {}
+            if self.live and self.live.interventions:
+                capture = {"interventions": self.live.interventions, "line_calls": self.live.line_calls}
+            run["atif"] = attempt.write(self.directory, run=run, environ=self.environ, **capture)
         else:
             run["atif"] = {"status": "skipped", "reason": "No turns were sent"}
         atomic_json(self.directory / "run.json", run)
@@ -487,7 +532,7 @@ def startup_message(agent):
 
 
 def run_chat(agent, *, output, environ, timeout=None, read=input, write=print, session_factory=ChatSession,
-             choose=None, waiting=None, prepare_first=True):
+             choose=None, waiting=None, prepare_first=True, capture=False):
     """Stage files until /start, then converse until /exit, end of input or Ctrl+C.
 
     Returns the saved run, or ``{"status": "not_started"}`` when the user left
@@ -501,7 +546,8 @@ def run_chat(agent, *, output, environ, timeout=None, read=input, write=print, s
     while offered options are looked up.
     """
     waiting = waiting or (lambda label: contextlib.nullcontext())
-    chat = session_factory(agent, output=output, environ=environ, timeout=timeout)
+    chat = session_factory(agent, output=output, environ=environ, timeout=timeout,
+                           **({"capture": True} if capture else {}))
     try:
         decision = prepare(chat, agent.agent_id, read=read, write=write) if prepare_first else "start"
         if decision == "ended":
@@ -571,6 +617,9 @@ def report(run, directory, write=print):
     atif = run.get("atif") or {}
     write(f"Status: {run['status']}  turns: {len(run.get('turns') or [])}  "
           f"trajectory: {atif.get('status')}" + (f" ({atif['steps']} steps)" if "steps" in atif else ""))
+    for key in ("live_atif", "client_responses"):
+        if (run.get(key) or {}).get("status") == "partial":
+            write(f"Warning: incomplete {key} evidence. See run.json for details.")
     if run.get("error"):
         write(f"Error: {run['error']}")
     write("Records:")

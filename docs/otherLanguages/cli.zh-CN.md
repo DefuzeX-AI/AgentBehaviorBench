@@ -121,7 +121,7 @@ agentbench agent add SOURCE [OPTIONS]
 | `-c, --certify` | 校验已生成或人工准备的接入文件，注册后执行认证；不会隐式启用 -b。默认关闭。 | `-c` |
 | `--registry PATH` | 指定 Agent 注册表；默认使用项目的 resources/registry.toml。 | `--registry resources/registry.toml` |
 | `--build-settings PATH` | 带 [build] 表的 TOML 文件，覆盖生成预算和模型等；默认使用内置配置，配合 -b 使用。 | `--build-settings build-settings.toml` |
-| `--build-model MODEL` | -b 配置生成使用的 OpenRouter 模型。优先级：本参数、[build].model、OPENROUTER_BUILD_MODEL、OPENROUTER_MODEL；需支持结构化输出。 | `--build-model openai/gpt-4.1-mini` |
+| `--build-model MODEL` | -b 配置生成使用的 OpenRouter 模型。优先级：本参数、[build].model、OPENROUTER_BUILD_MODEL、ABB_AGENT_RUN_MODEL；需支持结构化输出。 | `--build-model openai/gpt-4.1-mini` |
 | `--answers PATH` | 回答上一轮生成规划问题的 UTF-8 文本文件；携带该文件重复 -b 命令。默认不提供回答文件。 | `--answers answers.txt` |
 | `--with-observe` | -b 时生成 observe 交互输入字段；默认关闭，不带 -b 时不接受。 | `--with-observe` |
 | `--agent-timeout SECONDS` | -b 时设置生成的 Agent 运行超时，单位秒，必须为有限正数；默认 300，不是配置生成请求的超时。 | `--agent-timeout 600` |
@@ -161,7 +161,7 @@ agentbench agent delete AGENT [OPTIONS]
 | `--dry-run` | 显示 Agent、文件夹、注册表和归档位置，不修改文件；默认关闭。 | `--dry-run` |
 | `-y, --yes` | 跳过删除确认，默认询问。 | `--yes` |
 
-恢复时，把归档的文件夹移回 --agents-dir 下，并重新添加它的 `[[agents]]` 条目。删除已注册的 Agent 后，运行 `python scripts/update_agent_docs.py` 刷新 docs/Agents.md。
+恢复时，把归档的文件夹移回 --agents-dir 下，并重新添加它的 `[[agents]]` 条目。
 
 ### 示例
 

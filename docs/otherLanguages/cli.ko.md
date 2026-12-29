@@ -120,7 +120,7 @@ agentbench agent add SOURCE [OPTIONS]
 | `-c, --certify` | 생성되거나 수동 준비한 연동을 검증·등록한 뒤 인증합니다. -b를 자동 활성화하지 않습니다. 기본값은 꺼짐입니다. | `-c` |
 | `--registry PATH` | Agent 등록부를 지정합니다. 기본값은 프로젝트의 resources/registry.toml입니다. | `--registry resources/registry.toml` |
 | `--build-settings PATH` | [build] 테이블의 TOML 파일로 생성 예산과 모델 등을 덮어씁니다. 기본값은 내장 설정이며 -b와 함께 사용합니다. | `--build-settings build-settings.toml` |
-| `--build-model MODEL` | -b 설정 생성용 OpenRouter 모델입니다. 우선순위는 이 옵션, [build].model, OPENROUTER_BUILD_MODEL, OPENROUTER_MODEL이며 구조화 출력 지원이 필요합니다. | `--build-model openai/gpt-4.1-mini` |
+| `--build-model MODEL` | -b 설정 생성용 OpenRouter 모델입니다. 우선순위는 이 옵션, [build].model, OPENROUTER_BUILD_MODEL, ABB_AGENT_RUN_MODEL이며 구조화 출력 지원이 필요합니다. | `--build-model openai/gpt-4.1-mini` |
 | `--answers PATH` | 이전 생성 계획 질문에 대한 UTF-8 답변 파일입니다. 파일과 함께 -b를 다시 실행합니다. 기본값은 답변 파일 없음입니다. | `--answers answers.txt` |
 | `--with-observe` | -b와 함께 observe 대화식 입력 필드를 생성합니다. 기본값은 꺼짐이며 -b 없이는 허용되지 않습니다. | `--with-observe` |
 | `--agent-timeout SECONDS` | -b에서 생성 Agent의 실행 제한 시간(초)을 설정합니다. 유한한 양수, 기본값 300이며 생성 요청의 제한 시간은 아닙니다. | `--agent-timeout 600` |

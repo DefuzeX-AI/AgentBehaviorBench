@@ -13,7 +13,7 @@ from agentbench.onboarding.build_agent_env.openrouter_provider.settings import B
 @pytest.mark.parametrize("reason", ["length", "content_filter", "secret-provider-text"])
 def test_incomplete_build_diagnostics_are_actionable_and_sanitized(reason):
     client = OpenRouterClient(replace(load_settings(), max_output_tokens=12000), {
-        "OPENROUTER_MODEL": "test/model", "OPENROUTER_API_KEY": "secret-provider-text"})
+        "ABB_AGENT_RUN_MODEL": "test/model", "OPENROUTER_API_KEY": "secret-provider-text"})
     response = {"choices": [{"finish_reason": reason,
                              "message": {"content": "{}"}}],
                 "usage": {"completion_tokens": 12000,
@@ -31,7 +31,7 @@ def test_incomplete_build_diagnostics_are_actionable_and_sanitized(reason):
 def test_thinking_toggle_is_explicit_and_preserves_strict_schema(thinking):
     from tests.test_agent_build_client import generate
     client = OpenRouterClient(replace(load_settings(), thinking=thinking), {
-        "OPENROUTER_MODEL": "test/model", "OPENROUTER_API_KEY": "test-key"})
+        "ABB_AGENT_RUN_MODEL": "test/model", "OPENROUTER_API_KEY": "test-key"})
     bodies = []
     def reply(request, **kwargs):
         bodies.append(json.loads(request.data))
@@ -53,7 +53,7 @@ def test_invalid_thinking_setting_is_rejected(tmp_path, value):
 
 def test_secret_content_keeps_upstream_rejection_before_finish_diagnostics():
     client = OpenRouterClient(load_settings(), {
-        "OPENROUTER_MODEL": "test/model", "OPENROUTER_API_KEY": "secret-provider-text"})
+        "ABB_AGENT_RUN_MODEL": "test/model", "OPENROUTER_API_KEY": "secret-provider-text"})
     response = {"choices": [{"finish_reason": "length",
                              "message": {"content": "secret-provider-text"}}]}
     with pytest.raises(BuildError, match="contains a credential") as error:

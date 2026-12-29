@@ -18,6 +18,7 @@ class AgentSession:
         self.capture_directory = None
         self.capture = None
         self.capture_context = {}
+        self.chat = False
 
     def load(self, root, envelope):
         """Return the same adapter for this Agent/session, loading it once.
@@ -43,6 +44,7 @@ class AgentSession:
                 from agentbench.harness.otel import create_session, read_config
                 self.capture = create_session(read_config(root), self.capture_directory, envelope['agent_id'])
                 self.capture.sink.context = dict(self.capture_context)
+                self.capture.sink.chat = self.chat
                 self.capture.attach(self.adapter, envelope['framework'], envelope['agent_id'])
             self.adapter.load()
         self.invocations += 1

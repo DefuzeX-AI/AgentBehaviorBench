@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from agentbench.trajectory.association import _model_tool_ids
+from agentbench.trajectory.evidence.acp import acp_tool_reports
 from agentbench.trajectory.integrations.identity import adapter_id
 from agentbench.trajectory.integrations import aiagents4pharma, approvals, receipts, whip
 from agentbench.trajectory.integrations.acp import create_tool_id_adapter
@@ -173,3 +174,153 @@ def test_wrapped_input_requires_unmodified_user_body():
     assert not wrapped_prompt(bundle, messages, "tas")
     bundle.builder_version = 14
     assert not wrapped_prompt(bundle, messages, "task")
+
+
+def docker_sample():
+    models, events = sample()
+    events[2]["data"]["update"]["rawOutput"] = {"content": "ok"}
+    tools = [dict(tool_call_id="m", tool_name="read", source="agent_native", native_session_id="s",
+                  execution_status="succeeded", input_arguments={"path": "f"}, outputs="ok")]
+    return models, events, tools
+
+
+def docker_ids(models, events, tools, *, version=30, live=False):
+    adapter = create_tool_id_adapter({}, agent_id="docker-agent", source="acp_otel", network=models,
+                                     native=events, version=version, tools=tools, live=live)
+    return _model_tool_ids(acp_tool_reports(events), models, adapter)
+
+
+def test_docker_requires_otel_but_can_link_terminal_cards_before_prompt_completion():
+    models, events, tools = docker_sample()
+    expected = {("s", "a"): "m"}
+    assert docker_ids(models, events, tools) == expected
+    assert not docker_ids(models, events, tools, version=29)
+    assert not docker_ids(models, events[:-1], tools)
+    assert docker_ids(models, events[:-1], tools, live=True) == expected
+    events[2]["data"]["update"]["status"] = "failed"
+    tools[0]["execution_status"] = "error"
+    assert docker_ids(models, events, tools) == expected
+
+
+@pytest.mark.parametrize("case", [
+    "missing", "ambiguous", "wrong_name", "wrong_input", "wrong_output", "wrong_session",
+    "wrong_status", "nested", "parallel", "two_cards", "incomplete", "progress_only",
+])
+def test_docker_does_not_collapse_unproven_mirrors(case):
+    models, events, tools = docker_sample()
+    tool = tools[0]
+    if case == "missing":
+        tools.clear()
+    elif case == "ambiguous":
+        tools.append(deepcopy(tool))
+    elif case == "wrong_name":
+        tool["tool_name"] = "delete"
+    elif case == "wrong_input":
+        tool["input_arguments"] = {"path": "another"}
+    elif case == "wrong_output":
+        tool["outputs"] = "other"
+    elif case == "wrong_session":
+        tool["native_session_id"] = "other"
+    elif case == "wrong_status":
+        tool["execution_status"] = "error"
+    elif case == "nested":
+        tool["nested_under_span"] = "dispatcher"
+    elif case == "parallel":
+        calls = models[0]["output"]["tool_calls"]
+        calls.append({**calls[0], "id": "m2"})
+        tools.append({**tool, "tool_call_id": "m2"})
+    elif case == "two_cards":
+        extra = deepcopy(events[1:3])
+        for row in extra:
+            row["data"]["update"]["toolCallId"] = "a2"
+        events[-1:-1] = extra
+    elif case == "incomplete":
+        events[2]["data"]["update"]["status"] = "in_progress"
+    elif case == "progress_only":
+        events[1]["data"]["update"]["rawOutput"] = events[2]["data"]["update"].pop("rawOutput")
+    assert not docker_ids(models, events, tools)
+    assert not docker_ids(models, events[:-1], tools, live=True)
+    assert not docker_ids(models, events, tools, version=32)
+    assert not docker_ids(models, events[:-1], tools, version=32, live=True)
+
+
+def failed_operation():
+    models, events, tools = docker_sample()
+    events[1]["data"]["update"]["status"] = "pending"
+    events[2] = event(8, "session_update", update=dict(sessionUpdate="tool_call_update", toolCallId="a",
+                                                     status="failed", rawOutput={"content": "receipt"}))
+    events.insert(2, event(5, "session_update", update=dict(sessionUpdate="tool_call_update", toolCallId="a",
+                                                           status="in_progress")))
+    tools[0].update(started_at=event(4, "")["timestamp"], ended_at=event(6, "")["timestamp"], outputs="receipt")
+    emitted = {"id": "m", "function": {"name": "read", "arguments": '{"path":"f"}'}}
+    messages = [{"role": "assistant", "tool_calls": [emitted]},
+                {"role": "tool", "tool_call_id": "m", "content": "receipt"}]
+    models.append(dict(timestamp=event(7, "")["timestamp"], raw_request={}, input={"messages": messages},
+                       output={}, evidence=[{"file": "logs/network.jsonl", "line": 3}]))
+    return models, events, tools
+
+
+def test_failed_receipt_requires_a_native_span_and_a_matching_consumer():
+    models, events, tools = failed_operation()
+    assert not docker_ids(models, events, tools, version=31)
+    assert not docker_ids(models, events, tools, version=31, live=True)
+    assert docker_ids(models, events, tools, version=32) == {("s", "a"): "m"}
+    assert docker_ids(models, events[:-1], tools, version=32, live=True) == {("s", "a"): "m"}
+    assert tools[0]["execution_status"] == "succeeded"  # Decoding proposals cannot mutate the span.
+
+
+@pytest.mark.parametrize("case", [
+    "unknown", "reverse", "empty", "missing_history", "wrong_history", "truncated", "wrong_args", "wrong_id",
+    "ambiguous", "closed_before_running", "no_progress", "unfinished", "early_request", "wrong_scope", "duplicate",
+])
+def test_disagreement_needs_all_three_sources_and_overlapping_execution(case):
+    models, events, tools = failed_operation()
+    messages = models[1]["input"]["messages"]
+    if case == "unknown":
+        tools[0]["execution_status"] = "not_observed"
+    elif case == "reverse":
+        tools[0]["execution_status"] = "error"
+        events[3]["data"]["update"]["status"] = "completed"
+    elif case == "empty":
+        tools[0]["outputs"] = events[3]["data"]["update"]["rawOutput"]["content"] = messages[1]["content"] = " "
+    elif case == "missing_history":
+        models.pop()
+    elif case == "wrong_history":
+        messages[1]["content"] = "receipt with another suffix"
+    elif case == "truncated":
+        models[1]["raw_request"]["truncated"] = True
+    elif case == "wrong_args":
+        messages[0]["tool_calls"][0]["function"]["arguments"] = '{"path":"other"}'
+    elif case == "wrong_id":
+        messages[1]["tool_call_id"] = "another"
+    elif case == "ambiguous":
+        models[0]["ambiguous_tool_ids"] = ["m"]
+    elif case == "closed_before_running":
+        tools[0]["ended_at"] = event(5, "")["timestamp"]
+    elif case == "no_progress":
+        events.pop(2)
+    elif case == "unfinished":
+        tools[0]["ended_at"] = None
+    elif case == "early_request":
+        models[1]["timestamp"] = event(5, "")["timestamp"]
+    elif case == "wrong_scope":
+        models[1]["native_session_id"] = "another"
+    elif case == "duplicate":
+        messages.append(deepcopy(messages[1]))
+    assert not docker_ids(models, events, tools, version=32)
+    assert not docker_ids(models, events[:-1], tools, version=32, live=True)
+
+
+def test_docker_same_command_in_two_model_turns_is_two_executions():
+    models, events, tools = docker_sample()
+    second = deepcopy(models[0])
+    second.update(timestamp=event(6, "")["timestamp"], ended_at=event(7, "")["timestamp"],
+                  raw_request={}, input={"messages": []})
+    second["output"]["tool_calls"][0]["id"] = "m2"
+    models.append(second)
+    tools.append({**tools[0], "tool_call_id": "m2"})
+    for sec, row in enumerate(deepcopy(events[1:3]), 8):
+        row["data"]["update"]["toolCallId"] = "a2"
+        events.insert(-1, event(sec, "session_update", **row["data"]))
+    events[-1] = event(10, "prompt_completed")
+    assert docker_ids(models, events, tools) == {("s", "a"): "m", ("s", "a2"): "m2"}

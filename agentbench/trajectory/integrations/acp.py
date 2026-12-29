@@ -19,6 +19,7 @@ class ToolIdAdapter:
     witnesses: dict = field(default_factory=dict, compare=False)
     split_invocations: bool = False
     executions: Callable[[list, list], list] | None = None
+    verified_failures: set = field(default_factory=set, compare=False)
 
     def candidates(self, acp_id, events):
         # Pi metadata is explicit evidence on the event, including on older runs.
@@ -56,7 +57,7 @@ _AGENT_PROTOCOLS = {"kimi-code": "kimi", "tau": "tau", "llxprt-code": "llxprt"}
 _LEGACY_PROTOCOLS = {"kimi_acp": "kimi", "tau_acp": "tau"}
 
 
-def create_tool_id_adapter(target, *, agent_id=None, source, network, version, native=()):
+def create_tool_id_adapter(target, *, agent_id=None, source, network, version, native=(), tools=(), live=False):
     """Select the default protocol by Agent ID, preserving historical replay."""
     protocol = _AGENT_PROTOCOLS.get(agent_id)
     if version < 18:
@@ -72,16 +73,21 @@ def create_tool_id_adapter(target, *, agent_id=None, source, network, version, n
             protocol = "llxprt"
         if version >= 15 and protocol is None and (version >= 18 or source in ("acp_wire", "acp_otel")):
             if version >= 24 and source == "acp_otel" and agent_id in REPORTS:
-                return ToolIdAdapter(executions=execution_decoder(agent_id, network, native))
+                return ToolIdAdapter(executions=execution_decoder(agent_id, network, native, version=version, live=live))
             if agent_id == "sgr-agent-core" and (version >= 18 or source == "acp_otel"):
                 return ToolIdAdapter(receipts=sgr.receipt_ids, protocol="sgr")
             if agent_id == "whip":
                 return ToolIdAdapter(identify_nested=whip.identify_nested)
+            if agent_id == "docker-agent" and version < 30:
+                return ToolIdAdapter()
             project = PROJECTIONS.get(agent_id)
             if project:
                 witnesses = {}
-                return ToolIdAdapter(receipts=receipt_decoder(network, native, project, witnesses),
-                                     protocol=project.__name__, witnesses=witnesses)
+                failures = set()
+                return ToolIdAdapter(receipts=receipt_decoder(network, native, project, witnesses,
+                                                              tools=tools, live=live,
+                                                              verified_failures=failures if version >= 32 else None),
+                                     protocol=project.__name__, witnesses=witnesses, verified_failures=failures)
     if protocol is None:
         return ToolIdAdapter()
     if not isinstance(protocol, str) or protocol not in _FACTORIES:

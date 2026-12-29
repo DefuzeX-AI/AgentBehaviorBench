@@ -9,7 +9,6 @@ from queue import Queue
 from urllib.parse import quote
 
 from agentbench.harness.session import SuiteLockedError, read_snapshot
-from agentbench.observe.store import redact
 from agentbench.runtime.contracts.execution import RunControl
 from .recovery import execute_recovery
 from .reuse_command import execute_reuse_command
@@ -161,8 +160,7 @@ class SuiteControl:
                 self._stop.wait(0.2)
                 continue
             except Exception as exc:
-                from agentbench.harness.session.plan import environment_secrets
-                self._set_status(identifier, 'rejected', redact(str(exc), environment_secrets(self.environ)))
+                self._set_status(identifier, 'rejected', str(exc))
             else:
                 self._set_status(identifier, 'completed')
             break

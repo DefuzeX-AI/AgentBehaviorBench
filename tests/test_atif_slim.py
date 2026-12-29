@@ -6,7 +6,7 @@ import pytest
 from agentbench.trajectory.atif import attempt as atif_attempt
 from agentbench.trajectory.atif.adapters import ADAPTER_NAMES
 from agentbench.trajectory.atif.export import build_export
-from agentbench.trajectory.atif.slim import check_pointers, slim, stored_document
+from agentbench.trajectory.atif.slim import check_pointers, iter_pointers, slim, stored_document
 from tests.atif_fixtures import fixture
 from tests.test_atif_acp_otel import attempt as acp_attempt, call_span, reported, spawn_span, tool_span
 from tests.test_atif_openclaw import export as openclaw_export, operation, spawn
@@ -104,7 +104,7 @@ def test_children_and_delegation_facts_keep_pointers(tmp_path):
     assert set(nested["extra"]["abb"]) == {"execution", "version_missing_reason"}
     facts = stored["extra"]["abb"]["delegation_facts"]
     assert len(facts) == 2 and all(fact["evidence"] for fact in facts)
-    assert all(set(pointer) == {"file", "line"} for fact in facts for pointer in fact["evidence"])
+    assert all(set(pointer) == {"file", "line"} for fact in facts for pointer in iter_pointers(fact["evidence"]))
 
 
 def test_a_step_of_unknown_owner_keeps_its_mark_and_pointer(tmp_path):

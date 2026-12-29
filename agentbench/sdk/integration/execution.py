@@ -13,7 +13,7 @@ import shutil
 import tempfile
 
 from agentbench.observe.timing import span, timing_session
-from agentbench.observe.store import TraceStore, json_value, redact
+from agentbench.observe.store import TraceStore, json_value
 from agentbench.runtime.contracts.execution import Deadline, DockerCleanupError, RunCancelled, RunControl, RuntimeLimits
 from agentbench.runtime.docker import DockerRuntime
 from agentbench.runtime.docker.execution_policy import ControllerExecutionPolicy
@@ -184,8 +184,8 @@ def run_evaluation(agent, *, context: SDKRunnerContext, output, stage_agent,
                         # Preserve full evidence before handing a bounded summary to UI.
                         store.emit(event)
                         if trace_sink is not None:
-                            data = _trace_preview(redact(json_value(event.data), files.secrets))
-                            data.update(redact({**identity, 'artifact_directory': str(directory)}, files.secrets))
+                            data = _trace_preview(json_value(event.data))
+                            data.update({**identity, 'artifact_directory': str(directory)})
                             trace_sink.emit(TraceEvent(event.event, data))
                 replay_directory = None
                 if execute_agent:

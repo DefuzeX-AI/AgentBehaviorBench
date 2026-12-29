@@ -4,7 +4,7 @@ import json
 import pytest
 
 from agentbench.trajectory.atif.export import build_export
-from agentbench.trajectory.atif.slim import stored_document
+from agentbench.trajectory.atif.slim import iter_pointers, stored_document
 from agentbench.trajectory.atif.sources.acp_wire import _TITLE
 from tests.atif_fixtures import call, lines, response, save
 from tests.test_atif_acp_otel import attempt
@@ -140,7 +140,8 @@ def test_terminal_acp_result_with_a_recorded_tool_message(tmp_path, conflict):
     else:
         assert obs["content"] == "42"
         assert obs["extra"]["abb"]["output_source"] == "model_request_tool_message"
-        assert any(p["line"] == 3 and p["file"].endswith("network.jsonl") for p in obs["extra"]["abb"]["evidence"])
+        assert any(p["line"] == 3 and p["file"].endswith("network.jsonl")
+                   for p in iter_pointers(obs["extra"]["abb"]["evidence"]))
 
 
 def test_kimi_wire_uses_qualified_id_and_known_date_reminder(tmp_path):
@@ -191,7 +192,7 @@ def test_zed_title_stays_in_evidence_outside_the_task(tmp_path, status):
     doc = stored_document(result.document, tmp_path)
     background, = doc["extra"]["abb"]["coverage"]["background_calls"]
     assert (background["kind"], background["status"]) == ("conversation_title", status)
-    assert [r["line"] for r in background["evidence"]] == [3, 4]
+    assert [r["line"] for r in iter_pointers(background["evidence"])] == [3, 4]
     generic, _ = build_export(tmp_path, source="acp_wire")
     assert generic.validation["observed_models"] == 3
     if status == "error":

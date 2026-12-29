@@ -1,6 +1,6 @@
 import pytest
 
-from tests.atif_fixtures import fixture, child_bundle, lines, event, call, response, save, span
+from tests.atif_fixtures import two_children, fixture, child_bundle, lines, event, call, response, save, span
 from agentbench.trajectory.atif.reader import read_evidence
 from agentbench.trajectory.atif.export import build_export
 from agentbench.trajectory.atif.hierarchy import resolve_hierarchy
@@ -169,9 +169,8 @@ def test_only_the_last_plain_model_reply_can_carry_the_result(tmp_path, final_te
     assert agent_steps[-1].llm_call_count == (1 if merged else None)
 
 
-def test_final_reply_reuses_root_model_step_with_children():
-    from pathlib import Path
-    exported, bundle = build_export(Path(__file__).parent / "fixtures/atif/two_children", adapters=["deepagents"])
+def test_final_reply_reuses_root_model_step_with_children(tmp_path):
+    exported, bundle = build_export(two_children(tmp_path / "inventory"), adapters=["deepagents"])
     answer = bundle.inputs[0]["result"]["output"]
     delivered = [s for s in exported.document.steps if s.message == answer]
     assert len(delivered) == 1

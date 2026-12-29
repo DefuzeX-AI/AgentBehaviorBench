@@ -97,7 +97,7 @@ def run_experiment(config_path, output, *, names=None, bundle=False):
                 mounts.append((str(destination), override["target"]))
             save_json(directory / "request/experiment.json", {"case": case, "attempt": attempt + 1,
                 "workspace": policy.as_dict(), "prompt": prompt,
-                "provider": environment.get("ABB_MODEL_PROVIDER"), "model": environment.get("OPENROUTER_MODEL")})
+                "provider": environment.get("ABB_MODEL_PROVIDER"), "model": environment.get("ABB_AGENT_RUN_MODEL")})
             state = {"schema": "abb.observe.run.v1", "run_id": run_id, "agent_id": agent.agent_id,
                 "status": "running", "input": value}
             save_json(directory / "run.json", state)

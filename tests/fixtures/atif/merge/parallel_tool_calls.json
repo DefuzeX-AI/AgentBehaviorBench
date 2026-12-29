@@ -1,0 +1,63 @@
+{
+ "status": "complete",
+ "agent": "openclaw",
+ "steps": [
+  {
+   "source": "user",
+   "message": "Record a label.",
+   "sources": [
+    "acp"
+   ]
+  },
+  {
+   "source": "agent",
+   "message": "Label recorded.",
+   "sources": [
+    "network",
+    "trace",
+    "acp"
+   ]
+  },
+  {
+   "source": "user",
+   "message": "Find the label in both stores.",
+   "sources": [
+    "acp"
+   ]
+  },
+  {
+   "source": "agent",
+   "message": "",
+   "sources": [
+    "network",
+    "trace"
+   ],
+   "tool_calls": [
+    [
+     "sessions_history",
+     [
+      "trace",
+      "acp"
+     ]
+    ],
+    [
+     "memory_search",
+     [
+      "trace",
+      "acp"
+     ]
+    ]
+   ]
+  },
+  {
+   "source": "agent",
+   "message": "Both labels match.",
+   "sources": [
+    "network",
+    "trace",
+    "acp"
+   ]
+  }
+ ],
+ "subagent_trajectories": []
+}

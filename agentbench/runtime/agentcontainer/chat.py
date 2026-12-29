@@ -18,7 +18,7 @@ import asyncio
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
-from agentbench.observe.store import atomic_json, environment_secrets, redact
+from agentbench.observe.store import atomic_json
 from . import mailbox
 
 # Where files added after the start go (agentbench.runtime.docker.copy_in.ADD_DIRECTORY).
@@ -66,12 +66,13 @@ async def serve(root, inbox, output, *, session_id, session=None, invoke=None,
         session.capture_directory = output / "otel"
     if invoke is None:
         from .worker import execute as invoke
+        session.chat = True
     if publish is None:
         from agentbench.sdk.common.output_permissions import share_output as publish
-    secrets = environment_secrets()
     if recordings is None:
         from agentbench.runtime.replay_lifecycle import FolderRecordings
-        recordings = FolderRecordings(recorded_folders(manifest), output, secrets=secrets)
+        # Recorded files keep their content. Replay restores them byte for byte.
+        recordings = FolderRecordings(recorded_folders(manifest), output, secrets=())
     number = 1
     try:
         while True:
@@ -91,8 +92,8 @@ async def serve(root, inbox, output, *, session_id, session=None, invoke=None,
                         "agent_id": manifest["agent_id"], "framework": manifest["framework"],
                         "input": value["input"]}
             # input.json is the recorded Input of a step; trajectory readers take user turns from it.
-            atomic_json(folder / "input.json", redact({"input_id": input_id, "payload": value["input"]}, secrets))
-            atomic_json(folder / "request.json", redact(envelope, secrets))
+            atomic_json(folder / "input.json", {"input_id": input_id, "payload": value["input"]})
+            atomic_json(folder / "request.json", envelope)
             recordings.checkpoint("input_start", input_id)
             try:
                 await invoke(root, folder / "request.json", folder, session=session)

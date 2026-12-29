@@ -2,9 +2,7 @@
 import json
 from urllib.parse import quote
 from mitmproxy import http
-from ..observation import events
-from ..observation.events import failure_fields
-from ..security.redaction import redact
+from ..observation import client_response, events
 from ..error import ErrorCode, InterceptionFailure, RequestKind
 from ..transport.json import json_bytes
 from ..routing.policy import EgressPolicy
@@ -43,6 +41,10 @@ class CommonInterceptor:
         fields['required'] = flow.metadata.get('required', False)
         return fields
 
+    def _payload(self, value):
+        """Keep local chat evidence verbatim. Other service logs retain their policy."""
+        return value
+
     def _body(self, message):
         content = message.content or b''
         content_type = message.headers.get('content-type', '')
@@ -53,15 +55,15 @@ class CommonInterceptor:
             return {'payload': {'encoding': 'base64', 'data': base64.b64encode(content).decode('ascii')},
                     'content_type': content_type, 'body_bytes': len(content), 'truncated': False}
         try:
-            payload = redact(json.loads(text), self.secrets)
-            raw = json.dumps(payload, ensure_ascii=False)
+            payload = self._payload(json.loads(text))
+            raw = text if events.client_capture_enabled() else json.dumps(payload, ensure_ascii=False)
         except ValueError:
             if 'application/x-www-form-urlencoded' in content_type:
                 from urllib.parse import parse_qs
-                payload = redact(parse_qs(text, keep_blank_values=True), self.secrets)
-                raw = json.dumps(payload, ensure_ascii=False)
+                payload = self._payload(parse_qs(text, keep_blank_values=True))
+                raw = text if events.client_capture_enabled() else json.dumps(payload, ensure_ascii=False)
             else:
-                payload = raw = redact(text, self.secrets)
+                payload = raw = self._payload(text)
         return {'payload': payload, 'raw_body': raw, 'content_type': content_type,
                 'body_bytes': len(content), 'truncated': False}
 
@@ -87,12 +89,12 @@ class CommonInterceptor:
         )
         # Preserve event names and tool fields consumed by existing trace readers.
         fields = self._tool_fields(flow) if tool else {}
-        fields.update(failure_fields(failure, self.secrets))
+        fields.update(failure.to_event_fields())
         fields.update(agent_id=self.config.agent_id,
                       framework_span_id=metadata.get("framework_span_id"), **self._routing_fields(flow))
         name = ('model_auxiliary_error' if getattr(metadata.get('wire'), 'auxiliary', False)
                 else 'tool_error' if tool else 'llm_error')
-        events.emit(name, **redact(fields, self.secrets))
+        events.emit(name, **self._payload(fields))
 
     def _hand_off_egress(self, flow):
         """Send traffic that is neither a model nor a tool route to the egress observer.
@@ -115,18 +117,22 @@ class CommonInterceptor:
 
     def _error(self, flow, message, status, *, code):
         self._emit_error(flow, message, code=code, local_status=status)
-        flow.metadata.pop("wire", None)
         if flow.metadata.get("source_grpc"):
             from ..transport.grpc import status_code
             flow.response = http.Response.make(200, b"", {"content-type": "application/grpc",
-                "grpc-status": str(status_code(status)), "grpc-message": quote(str(redact(message, self.secrets)))})
+                "grpc-status": str(status_code(status)), "grpc-message": quote(str(message))})
         else:
             flow.response = http.Response.make(status, json_bytes(_error_envelope(
-                code, status, redact(message, self.secrets),
+                code, status, message,
                 upstream_status=flow.metadata.get("upstream_status", status))),
                                                {"content-type": "application/json"})
 
+        if code != ErrorCode.EGRESS_DENIED:
+            client_response.record(self, flow)
+        flow.metadata.pop("wire", None)
+
     def error(self, flow):
+        client_response.record(self, flow, gap="transport_error")
         capture = flow.metadata.pop("defuzex_capture", None)
         if capture:
             capture.close()

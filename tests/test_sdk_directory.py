@@ -55,26 +55,26 @@ def test_factory_freezes_environment_and_renews_services_each_suite(adapter_dire
     from agentbench.sdk.runtime import build_evaluation_runner_factory
 
     add_adapter(adapter_directory)
-    environment = {'OPENROUTER_MODEL': 'snapshot', 'KUMA_API_KEY': 'captured-secret'}
+    environment = {'ABB_AGENT_RUN_MODEL': 'snapshot', 'KUMA_API_KEY': 'captured-secret'}
     factory = build_evaluation_runner_factory(
         evaluation_plan(), model=None, trace_sink=None, trace_max_bytes=1024,
         environ=environment,
     )
-    environment['OPENROUTER_MODEL'] = 'changed'
-    monkeypatch.setenv('OPENROUTER_MODEL', 'process-change')
+    environment['ABB_AGENT_RUN_MODEL'] = 'changed'
+    monkeypatch.setenv('ABB_AGENT_RUN_MODEL', 'process-change')
     first = factory.open_suite('first-suite', RunControl())
     second = factory.open_suite('second-suite', RunControl())
     a = first.create(SimpleNamespace(agent_id='a'), {'job_id': 'job-a'})
     b = first.create(SimpleNamespace(agent_id='b'), {'job_id': 'job-b'})
     rerun = second.create(SimpleNamespace(agent_id='a'), {'job_id': 'rerun-a'})
     assert a is not b
-    assert a.context.environ['OPENROUTER_MODEL'] == 'snapshot'
+    assert a.context.environ['ABB_AGENT_RUN_MODEL'] == 'snapshot'
     assert a.context.job_context == {'suite_id': 'first-suite', 'job_id': 'job-a', 'agent_id': 'a'}
     assert a.context.build_coordinator is b.context.build_coordinator
     assert a.context.build_coordinator is not rerun.context.build_coordinator
     assert a.context.control is not rerun.context.control
     with pytest.raises(TypeError):
-        a.context.environ['OPENROUTER_MODEL'] = 'cannot-mutate'
+        a.context.environ['ABB_AGENT_RUN_MODEL'] = 'cannot-mutate'
     first.close()
     first.close()
     second.close()

@@ -10,7 +10,7 @@ def test_readme_and_onboarding_local_links_exist():
                  *root.glob('docs/otherLanguages/*.md'),
                  *[root / 'docs' / name for name in
                    ('Guide.md', 'How To Add Agent.md', 'Troubleshooting.md',
-                    'Documentation-Issue-Audit.md')]]
+                    'Live-Trajectory.md', 'Trajectory-Storage.md', 'ATIF-Experiment.md', 'Registry.md')]]
     missing = []
     for document in documents:
         content = document.read_text()

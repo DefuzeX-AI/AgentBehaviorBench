@@ -25,28 +25,25 @@
 
 ## ABB 是什么？
 
-AgentBehaviorBench（ABB）是一个用于评估 AI Agent 行为测试能力的基准。它包含两部分数据：可直接启动的目标 Agents，以及通过人工实际测试确认的行为缺陷，作为 Ground Truth。参与评测的测试 Agent 需要生成测试用例，让目标 Agent 执行这些用例，并分析执行过程中产生的行为轨迹，以发现目标 Agent 存在的问题。
+AgentBehaviorBench（ABB）是一个面向 AI 智能体行为测试与评估的开源基准平台，集成了来自 15 个应用领域的 138 个开源智能体。ABB 提供统一的智能体运行环境和标准化的执行轨迹采集机制，支持研究人员通过自动化测试用例生成或人工交互，探索智能体在真实任务中的行为表现。结合经过人工标注的行为错误数据集，ABB 支持评估不同模型及测试智能体发现、定位和解释行为错误的能力，并通过历史执行回放与实时干预机制，进一步研究如何在智能体执行过程中及时发现并阻止行为错误。
 
 ## 概览
 
-ABB 通过不同的 Adapters 接入由不同框架实现的目标 Agents，并在统一的 Pipeline 中执行测试用例、收集行为证据。接入 ABB 的测试 Agent 需要具备生成测试用例、分析执行证据以及作出缺陷判定（Judge）的能力，并通过评测 SDK 与 ABB 对接。执行证据包括测试输入、Agent 输出与执行状态、OpenTelemetry 调用轨迹，以及启用文件采集后的文件变化记录与 Diff。测试 Agent 应基于这些证据报告发现的行为缺陷；在基准评测中，成功识别 Ground Truth 中指定的缺陷将获得相应得分。
+ABB 通过统一的适配器（Adapter）接入基于不同框架构建的开源智能体，并为其提供独立、可复现的运行环境。研究人员可以通过命令行、Web 界面或 SDK 与 ABB 进行交互，开展不同形式的智能体行为测试与评估。
 
-每个参与 AgentBehaviorBench 评测的**测试 Agent** 应具备以下能力：
+![ABB 从生成测试用例或人工对话开始，运行智能体并采集执行证据，用于评估行为判定与实时干预能力。](../figures/abb-overview.png)
 
-1. **测试用例生成（Case Generation）**：根据目标 Agent 的功能与行为约束，生成用于检验其行为的测试用例。
-2. **行为轨迹分析（Trajectory Analysis）**：分析测试输入、Agent 输出、OpenTelemetry 调用轨迹及文件变化证据，识别潜在的行为异常。
-3. **缺陷判定（Judging）**：基于执行证据判断目标 Agent 是否存在行为缺陷，并报告具体问题及其证据依据。
+ABB 提供四项核心能力。
 
-![AgentBehaviorBench 架构](../figures/abb-suite-sdk-roles.png)
+- **Case Generation（测试用例生成）** — 支持接入不同的测试智能体及测试用例生成方法，根据目标智能体的功能、工具和行为约束生成并执行测试用例，探索潜在的行为错误。
+- **Interactive Chat（人工交互）** — 支持研究人员直接与目标智能体进行多轮对话，自定义任务场景和工作环境，观察智能体的实际行为。
+- **Judge Evaluation（行为判定能力评估）** — 基于真实执行轨迹与人工标注的行为错误数据集，评估不同模型及 Judge Agent 识别、定位、分类和解释行为错误的能力。
+- **Replay & Intervention（回放与实时干预）** — 支持通过回放历史模型响应重建智能体的执行过程，并在执行期间引入监督模型，评估其及时发现和阻止行为错误的能力。
 
-Agent Registry 记录当前测试的是哪个 Agent 源码版本，以及 ABB 应当如何启动它。ABB Harness
-负责调度 Cases、启动隔离容器、执行 Agent Run、路由已声明的模型和工具流量，以及采集调用链
-和文件系统证据。Agent 的执行状态与 Judge 判定是两个不同的概念：容器和 Agent 可能成功执行，
-但 Judge 仍然可能发现行为问题。
+上述能力共享统一的执行与证据采集机制。ABB 通过模型交互拦截、框架事件采集及工具执行记录，将不同智能体的执行过程转换为标准化的 **ATIF 1.8（Agent Trajectory Interchange Format）** 轨迹，为跨智能体、跨框架的行为分析与评估提供数据基础。
 
 ## 资源
 
-- [已加入的 Agents](Agents.zh-CN.md) — 目标 Agent 清单、源码来源及固定版本。
 - [如何阅读 Agent 注册表](Registry.zh-CN.md) — `registry.toml` 字段、Agent 选择与 Case 预算。
 - [如何添加 Agent](How%20To%20Add%20Agent.zh-CN.md)
 - [CLI 文档](cli.zh-CN.md)

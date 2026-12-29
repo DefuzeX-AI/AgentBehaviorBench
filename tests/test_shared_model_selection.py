@@ -16,7 +16,7 @@ from agentbench.runtime.interception.native_model import (
 from agentbench.runtime.interception.providers import ModelTargetConfig, StaticModelTargetProvider
 from agentbench.runtime.interception.service_config import prepare_service_config
 
-ENV = {'OPENROUTER_API_KEY': 'synthetic-router-key', 'OPENROUTER_MODEL': 'router-model',
+ENV = {'OPENROUTER_API_KEY': 'synthetic-router-key', 'ABB_AGENT_RUN_MODEL': 'router-model',
        'DEEPSEEK_API_KEY': 'synthetic-ds-key', 'DEEPSEEK_MODEL': 'ds-model'}
 MANIFEST = '''schema_version = "defuzex-bench.agent.v2"
 agent_id = "shared"
@@ -63,7 +63,7 @@ def test_unused_settings_and_key_rotation_do_not_change_resume(root, change):
 
 
 @pytest.mark.parametrize('change', [
-    {'OPENROUTER_MODEL': 'changed'},
+    {'ABB_AGENT_RUN_MODEL': 'changed'},
     {'OPENROUTER_BASE_URL': 'https://changed.example/v1'},
     {'ABB_MODEL_PROVIDER': 'deepseek'},
     {'OPENROUTER_API_KEY': ''},
@@ -106,7 +106,7 @@ def test_observe_service_has_exact_route_no_replacement_or_secret_file(root, tmp
 def test_static_validation_needs_no_model_or_key_but_execution_does(root):
     config = AgentContainerConfig.from_agent_dir(root, environ={}, secret_resolver=None, resolve_model=False)
     assert config.model_target is None
-    with pytest.raises(ValueError, match='OPENROUTER_MODEL'):
+    with pytest.raises(ValueError, match='ABB_AGENT_RUN_MODEL'):
         AgentContainerConfig.from_agent_dir(root, environ={}, secret_resolver=EnvironmentSecretResolver({}))
 
 
@@ -217,7 +217,7 @@ def test_pin_ignores_unused_global_provider_and_detects_real_model_changes(root)
     (root/'agent.toml').write_text(MANIFEST + '\n[model]\nprovider = "deepseek"\n')
     agents, before = provenance(root, ENV)
     plan = build_plan('pinned', agents, configuration=before)
-    _, after = provenance(root, {**ENV, 'ABB_MODEL_PROVIDER': 'unknown', 'OPENROUTER_MODEL': 'unused'})
+    _, after = provenance(root, {**ENV, 'ABB_MODEL_PROVIDER': 'unknown', 'ABB_AGENT_RUN_MODEL': 'unused'})
     validate_provenance(plan, agents, after)
     _, changed = provenance(root, {**ENV, 'DEEPSEEK_MODEL': 'different'})
     with pytest.raises(SuiteProvenanceError):

@@ -1,4 +1,6 @@
 """OpenInference message envelopes for OpenAI and LangChain SDKs."""
+from collections import defaultdict
+
 from ..content import framework_input, framework_output, model_input, model_output
 from . import decode_json
 
@@ -33,6 +35,37 @@ def langchain_js_tool(attrs):
     if message.get("status") == "error":
         result = {"isError": True, "content": result}
     return {**attrs, "gen_ai.tool.call.id": message["tool_call_id"], "gen_ai.tool.call.result": result}
+
+
+def langchain_js_errors(items):
+    """A failed TOOL may throw before recording output. Its CHAIN catches the error."""
+    parents, children = {}, defaultdict(list)
+    for span in items:
+        if span["scope"].get("name") != LANGCHAIN_JS_SCOPE or not span.get("trace_id"):
+            continue
+        if span["kind"] == "tool" and span.get("parent_span_id"):
+            children[span["trace_id"], span["parent_span_id"]].append(span)
+        elif span["attributes"].get("openinference.span.kind") == "CHAIN":
+            parents[span["trace_id"], span["span_id"]] = span
+    for key, group in children.items():
+        parent = parents.get(key)
+        if not parent or len(group) != 1:
+            continue
+        tool = group[0]
+        attrs, chain = tool["attributes"], parent["attributes"]
+        if (tool.get("tool_call_id") or tool["status"].get("code") != 2
+                or "output.value" in attrs or "gen_ai.tool.call.result" in attrs
+                or (attrs.get("session.id") and chain.get("session.id") not in (None, attrs["session.id"]))):
+            continue
+        output = decode_json(chain.get("output.value"))
+        messages = output.get("messages") if isinstance(output, dict) else None
+        if not isinstance(messages, list) or len(messages) != 1:
+            continue
+        message = js_message(messages[0], "ToolMessage")
+        if (message and message.get("status") == "error" and message.get("content")
+                and message.get("name") == (attrs.get("tool.name") or tool["name"])
+                and isinstance(message.get("tool_call_id"), str) and message["tool_call_id"]):
+            yield tool, parent, message
 
 
 def model(item):

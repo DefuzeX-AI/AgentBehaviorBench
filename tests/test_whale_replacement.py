@@ -53,14 +53,14 @@ def test_whale_uses_selected_target_without_deepseek_key(tmp_path, monkeypatch, 
 def test_whale_does_not_fall_back_to_source_key(monkeypatch):
     monkeypatch.setattr(policy, "ACP_MODEL_MODE", "replace")
     with pytest.raises(MissingSecretError, match="OPENROUTER_API_KEY"):
-        runtime({"ABB_MODEL_PROVIDER": "openrouter", "OPENROUTER_MODEL": "test-model",
+        runtime({"ABB_MODEL_PROVIDER": "openrouter", "ABB_AGENT_RUN_MODEL": "test-model",
                  "DEEPSEEK_API_KEY": "wrong-key"})
 
 
 def test_observe_requires_exact_native_selection(monkeypatch):
     monkeypatch.setattr(policy, "ACP_MODEL_MODE", "observe")
     with pytest.raises(InterceptionConfigurationError, match="exact"):
-        runtime({"ABB_MODEL_PROVIDER": "openrouter", "OPENROUTER_MODEL": "test-model",
+        runtime({"ABB_MODEL_PROVIDER": "openrouter", "ABB_AGENT_RUN_MODEL": "test-model",
                  "OPENROUTER_API_KEY": "synthetic-key"})
     cfg = runtime({"ABB_MODEL_PROVIDER": "deepseek", "DEEPSEEK_MODEL": "deepseek-v4-pro",
                    "DEEPSEEK_API_KEY": "native-test-key"})

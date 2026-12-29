@@ -1,7 +1,7 @@
 """Full, redacted snapshots, including immutable SDK public contracts."""
 from collections.abc import Mapping
 from dataclasses import fields, is_dataclass
-from agentbench.observe.store import atomic_json, environment_secrets, redact
+from agentbench.observe.store import atomic_json, environment_secrets
 
 
 def plain(value):
@@ -22,4 +22,4 @@ class Artifacts:
     def save(self, relative, value):
         path = self.directory / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_json(path, redact(plain(value), self.secrets))
+        atomic_json(path, plain(value))

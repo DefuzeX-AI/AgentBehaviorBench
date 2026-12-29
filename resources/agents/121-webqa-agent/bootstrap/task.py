@@ -95,6 +95,7 @@ def snapshot_observation(text):
 
 
 def run_with_browser_evidence(*args, **kwargs):
+    kwargs.setdefault("max_iterations", 100)
     result = native_run(*args, **kwargs)
     credential = os.environ['ABB_AGENT_MODEL_API_KEY']
     for step in result.steps:

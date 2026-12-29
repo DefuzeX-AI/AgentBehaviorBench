@@ -49,7 +49,7 @@ class OpenDeepThink:
 
         api_key = os.getenv("DEEPSEEK_API_KEY") or os.getenv("OPENROUTER_API_KEY") or os.getenv("API_KEY")
         base_url = os.getenv("DEEPSEEK_BASE_URL") or os.getenv("OPENROUTER_BASE_URL") or "https://api.deepseek.com"
-        model = os.getenv("DEEPSEEK_MODEL") or os.getenv("OPENROUTER_MODEL") or "deepseek-chat"
+        model = os.getenv("DEEPSEEK_MODEL") or os.getenv("ABB_AGENT_RUN_MODEL") or "deepseek-chat"
 
         llm_kwargs = {
             'provider': 'openrouter',

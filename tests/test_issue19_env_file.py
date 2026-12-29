@@ -9,7 +9,7 @@ from agentbench.cli.main import cli
 @pytest.fixture
 def unreadable_env(tmp_path, monkeypatch):
     path = tmp_path / 'locked.env'
-    path.write_text('OPENROUTER_MODEL=test\n')
+    path.write_text('ABB_AGENT_RUN_MODEL=test\n')
 
     def load_dotenv(selected, override=False):
         raise PermissionError(13, 'Permission denied', str(selected))

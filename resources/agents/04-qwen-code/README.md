@@ -7,7 +7,7 @@ separate empty workspace. No upstream source is vendored or modified.
 
 The default `agent.toml` keeps DashScope support. The OpenRouter chat bundle
 uses `agent.openrouter.toml` as its isolated `agent.toml`. Set
-`ABB_MODEL_PROVIDER=openrouter`, `OPENROUTER_MODEL` and `OPENROUTER_API_KEY`
+`ABB_MODEL_PROVIDER=openrouter`, `ABB_AGENT_RUN_MODEL` and `OPENROUTER_API_KEY`
 on the host for that bundle. ABB supplies the worker with its scoped model
 endpoint and placeholder credential. Native DashScope web search requires
 the default profile and is outside the OpenRouter smoke test.

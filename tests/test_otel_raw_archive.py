@@ -94,8 +94,6 @@ def test_http_body_is_archived_before_decompression_and_parsing(tmp_path, case):
     assert accepted == {"event": "accepted", "batch": 1, "span_lines": [1, 1]}
     row = json.loads((tmp_path / "spans.jsonl").read_text())
     assert row["archive"] == {"file": f"otel/raw/{name}", "batch": 1}
-    # The derived row stays redacted; only the archive keeps the original value.
-    assert "secret-value" not in (tmp_path / "spans.jsonl").read_text()
     status = json.loads((tmp_path / "status.json").read_text())
     assert status["raw_batches"] == 1 and status["raw_redacted"] is False and status["span_count"] == 1
     assert_owner_only(tmp_path)

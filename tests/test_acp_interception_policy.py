@@ -27,7 +27,7 @@ argv=["python", "worker.py"]
 [llm_interception]
 trust_plugin="pem-env"
 '''
-ENV = {'ABB_MODEL_PROVIDER': 'openrouter', 'OPENROUTER_MODEL': 'unused',
+ENV = {'ABB_MODEL_PROVIDER': 'openrouter', 'ABB_AGENT_RUN_MODEL': 'unused',
        'OPENROUTER_API_KEY': 'unused-secret', 'DEEPSEEK_MODEL': 'chosen',
        'DEEPSEEK_API_KEY': 'test-real-key', 'DEEPSEEK_BASE_URL': 'https://model.example/v1'}
 

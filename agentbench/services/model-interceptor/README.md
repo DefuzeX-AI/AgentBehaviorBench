@@ -66,7 +66,7 @@ failures do not silently retry against another provider.
 
 | Provider | API key | Model | Base URL override |
 | --- | --- | --- | --- |
-| OpenRouter | `OPENROUTER_API_KEY` | `OPENROUTER_MODEL` | `OPENROUTER_BASE_URL` |
+| OpenRouter | `OPENROUTER_API_KEY` | `ABB_AGENT_RUN_MODEL` | `OPENROUTER_BASE_URL` |
 | DeepSeek | `DEEPSEEK_API_KEY` | `DEEPSEEK_MODEL` | `DEEPSEEK_BASE_URL` |
 | GLM | `GLM_API_KEY` | `GLM_MODEL` | `GLM_API_BASE_URL` |
 | Zhipu (explicit only) | `GLM_API_KEY` | `GLM_MODEL` | `ZHIPU_API_BASE_URL` |

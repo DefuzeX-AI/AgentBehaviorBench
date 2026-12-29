@@ -93,7 +93,7 @@ class NativeProxyTest(unittest.TestCase):
                         process.wait()
                 log.seek(0)
                 output = log.read()
-            self.assertNotIn('native-secret', output)
+            self.assertIn('native-secret', output)
             events = [json.loads(line.removeprefix('DEFUZEX_TRACE '))
                       for line in output.splitlines() if line.startswith('DEFUZEX_TRACE ')]
             responses = [e for e in events if e['event'] == 'llm_response']

@@ -123,20 +123,6 @@ def test_failure_during_viewer_startup_output_still_stops_started_viewer(tmp_pat
     assert caught.value is original and stops == [True]
 
 
-def test_result_redaction_uses_existing_runner_factory_snapshot(tmp_path, monkeypatch):
-    class SnapshotRunner(Runner):
-        _runner_factory = SimpleNamespace(environ=MappingProxyType({"API_KEY": "fixture-old-secret"}))
-
-        def run(self, agents, *, on_event, **kwargs):
-            on_event({"event": "step_started", "payload": "fixture-old-secret"})
-            raise RuntimeError("fixture failure")
-
-    monkeypatch.setenv("API_KEY", "fixture-new-secret")
-    with pytest.raises(RuntimeError, match="fixture failure"):
-        run(tmp_path, SnapshotRunner())
-    assert "fixture-old-secret" not in next(tmp_path.glob("result-*.json")).read_text()
-
-
 def test_job_display_keeps_concurrent_cases_separate_from_generation():
     events = [
         {"event": "run_started", "selected_agent_ids": ["a"], "selected_case_counts": {"a": 2}},

@@ -45,6 +45,10 @@ def _time_order(value):
     return float('inf') if parsed is None else parsed
 
 
+def interaction_order(row):
+    return _time_order(row['timestamp']), row['id']
+
+
 def _data(record):
     value = record['raw'].get('data')
     return value if isinstance(value, dict) else {}
@@ -109,14 +113,14 @@ def _matches(value, target, path='$'):
 
 
 class InteractionIndex:
-    def __init__(self, root, files):
+    def __init__(self, root, files, *, rows=(), artifacts=None):
         self.root = root
         self.groups = {}
-        self.artifacts = {}
+        self.artifacts = dict(artifacts or {})
         self.contexts = {}
         self.warnings = []
         self.rows = []
-        records = []
+        records = list(rows)
         for name, size, mtime in files:
             if name.endswith('.jsonl'):
                 with _read(root, name).open('rb') as stream:
@@ -333,7 +337,7 @@ class InteractionIndex:
                 'case_id': context.get('case_id') if context else identity.get('case_id'),
                 'link_evidence': 'artifact_directory' if context else None, 'completeness': 'snapshot',
                 '_artifact': name, '_context': context['folder'] if context else None})
-        self.rows.sort(key=lambda r: (_time_order(r['timestamp']), r['id']))
+        self.rows.sort(key=interaction_order)
         self.by_id = {r['id']: r for r in self.rows}
         self.total_records = len(records)
         self.revision = _id(json.dumps(files))

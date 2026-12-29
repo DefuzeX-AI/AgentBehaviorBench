@@ -29,7 +29,7 @@ trust_plugin="pem-env"
 
 
 def test_default_does_not_fall_back_to_available_openrouter_key():
-    env = {'OPENROUTER_API_KEY': 'unused', 'OPENROUTER_MODEL': 'unused'}
+    env = {'OPENROUTER_API_KEY': 'unused', 'ABB_AGENT_RUN_MODEL': 'unused'}
     target = resolve_model_provider(environ=env).resolve(env)
     assert target.provider_id == 'defuze_server'
     with pytest.raises(MissingSecretError, match='KUMA_API_KEY'):

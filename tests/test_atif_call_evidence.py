@@ -9,7 +9,7 @@ from agentbench.trajectory.atif.bundle_validation import verify_bundle
 from agentbench.trajectory.atif.export import build_export
 from agentbench.trajectory.atif.hierarchy import resolve_hierarchy
 from agentbench.trajectory.atif.reader import read_evidence
-from agentbench.trajectory.atif.slim import stored_document
+from agentbench.trajectory.atif.slim import iter_pointers, stored_document
 from agentbench.trajectory.evidence.network import terminal_failure
 from tests.atif_fixtures import lines, save
 from tests.test_atif_acp_wire import setup_run
@@ -46,7 +46,7 @@ def test_history_is_evidence_of_delivery_only(tmp_path):
     annotation = step["tool_calls"][0]["extra"]["abb"]
     assert annotation["kind"] == "result_observed"
     assert annotation["message_index"] == 2
-    assert [r["line"] for r in annotation["evidence"]] == [1, 2, 3]
+    assert [r["line"] for r in iter_pointers(annotation["evidence"])] == [1, 2, 3]
     old = resolve_hierarchy(read_evidence(tmp_path, builder_version=13))
     assert [issue.code for issue in old.issues] == ["tool_unobserved"]
 

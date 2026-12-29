@@ -2,14 +2,15 @@
 
 The converter builds and validates a complete document that embeds every
 record it used. The attempt directory already keeps those records, so the
-stored document carries the official ATIF fields unchanged and, under
-``extra.abb``, only small annotations and pointers into the recorded evidence.
+stored document carries ATIF fields and pointers under ``extra.abb``.
+File writers can externalize typed media after this projection.
 
 A pointer is ``{"file": <path relative to the attempt directory>, "line":
 <1-based line, or null for a whole JSON file>}``, the same relative-path
 convention Harbor uses for media files beside a trajectory. Paths are the
 artifact names the reader used; ``artifact_paths.artifact_file`` resolves them,
-including the legacy layouts it supports.
+including the legacy layouts it supports. Consecutive lines in a file can
+also use inclusive line_start and line_end bounds.
 
 Each position of the document has one table below. A rule receives the stored
 key, its value and the shared context, and returns the entries to store in its
@@ -17,6 +18,58 @@ place (an empty dict drops it). Every ``extra.abb`` key must have an entry: an
 unlisted key fails the export, so storing new data is a deliberate decision.
 """
 from copy import deepcopy
+from functools import cache
+
+
+def compact_pointers(refs):
+    """Coalesce adjacent ascending lines only. Do not reorder evidence."""
+    result = []
+    for ref in refs:
+        line = ref.get("line")
+        if (result and set(ref) == {"file", "line"} and type(line) is int and line > 1
+                and result[-1].get("file") == ref["file"]):
+            prev = result[-1]
+            if set(prev) == {"file", "line"} and type(prev["line"]) is int and prev["line"] == line - 1:
+                result[-1] = {"file": ref["file"], "line_start": prev["line"], "line_end": line}
+                continue
+            if set(prev) == {"file", "line_start", "line_end"} and prev["line_end"] == line - 1:
+                result[-1] = {**prev, "line_end": line}
+                continue
+        result.append(ref)
+    return result
+
+
+def _bounds(ref):
+    start, end = ref.get("line_start"), ref.get("line_end")
+    if type(start) is not int or type(end) is not int or not 1 <= start <= end:
+        raise ValueError(f"Invalid evidence line range: {ref}")
+    return start, end
+
+
+def iter_pointers(refs):
+    """Read both historical single-line pointers and stored inclusive ranges."""
+    for ref in refs:
+        if "line_start" in ref or "line_end" in ref:
+            start, end = _bounds(ref)
+            for line in range(start, end + 1):
+                yield {"file": ref["file"], "line": line}
+        else:
+            yield ref
+
+
+def evidence_owners(document):
+    """Only ABB-owned lists. Tool schemas, arguments and message data are opaque."""
+    for position, target, _ in _positions(document):
+        abb = (target.get("extra") or {}).get("abb") or {}
+        if isinstance(abb.get("evidence"), list):
+            yield abb
+        if position == "trajectory":
+            for key in ("issues", "delegation_facts", "unassigned_records", "unassigned_model_calls",
+                        "failed_tool_requests", "pending_requests", "failed_requests", "span_links",
+                        "unconfirmed_replies"):
+                for entry in abb.get(key) or ():
+                    if isinstance(entry, dict) and isinstance(entry.get("evidence"), list):
+                        yield entry
 
 
 def pointers(refs):
@@ -53,7 +106,7 @@ def execution(key, value, context):
 
 
 def provenance(key, value, context):
-    return {key: {"builder_version": value["builder_version"], "harbor": value["harbor"]}}
+    return {key: _present(builder_version=value["builder_version"], harbor=value.get("harbor"))}
 
 
 def issues(key, value, context):
@@ -81,6 +134,8 @@ def delegation_facts(key, value, context):
 
 
 def model_record(key, value, context):
+    if value.get("delivery") is not None:
+        return {k: v for k, v in value["delivery"].items() if k != "sources"}
     return {"evidence": context["records"][value["id"]],
             **_present(native_observation=value.get("native_observation"),
                        reply_evidence=value.get("reply_evidence"),
@@ -91,14 +146,19 @@ def model_record(key, value, context):
 
 
 def tool_execution(key, value, context):
-    return {"evidence": context["records"][value["id"]],
+    extra = {}
+    if value.get("capture_receipt"):
+        extra = _present(sources=value.get("sources"), reported_chars=value.get("reported_chars"))
+    return {"evidence": context["records"][value["id"]], **extra,
             **_present(execution_status=value.get("execution_status"),
+                       reported_statuses=value.get("reported_statuses"),
                        acp_tool_call_id=value.get("acp_tool_call_id"),
                        tool_id_protocol=value.get("tool_id_protocol"),
                        nested_under_span=value.get("nested_under_span"),
                        parent_tool_call_id=value.get("parent_tool_call_id"),
                        nested_arguments=value.get("nested_arguments"),
                        output_source=value.get("output_source"),
+                       output_observed_at=value.get("output_observed_at"),
                        executed_arguments=value.get("executed_arguments"),
                        wire_terminal_failure=value.get("wire_terminal_failure"),
                        reported_duration_ms=value.get("reported_duration_ms"),
@@ -131,6 +191,8 @@ def execution_start(key, value, context):
 
 # Root and embedded child trajectories.
 DOCUMENT = {
+    "delivery": drop,
+    "span_links": keep,
     "execution": execution,
     "source": keep,                   # the step source that read the records
     "coverage": keep,                 # capture status and background evidence pointers
@@ -152,6 +214,11 @@ DOCUMENT = {
 STEP = {
     "record_ids": drop,               # replaced by the evidence pointers
     "model_record": model_record,
+    "turn": keep,
+    "role": keep,
+    "call_id": keep,
+    "event_id": keep,
+    "capture": keep,                  # explicit intervention evidence on the delivered step
     "timing": keep,
     "model_input_delta": keep,
     "tools_ref": keep,
@@ -166,6 +233,7 @@ STEP = {
     "sources": keep,                  # which of network / trace / acp recorded the step
     "owner": keep,                    # "unknown": no execution could be shown to own the step
     "terminal_failure": keep,
+    "malformed_tool_calls": keep,     # recorded tool calls that ATIF arguments cannot hold
 }
 
 TOOL_CALL = {
@@ -237,6 +305,7 @@ def _records(document):
 def _resolver(directory):
     from agentbench.observe.artifact_paths import artifact_file
 
+    @cache
     def resolve(relative):
         try:
             return artifact_file(directory, relative)
@@ -251,7 +320,12 @@ def slim(document, directory=None):
     ``directory`` is the attempt the document was built from; it only decides
     which recorded file an Input pointer names.
     """
-    document = deepcopy(document)
+    # Borrow the full evidence payloads read-only while projecting them.
+    # Clone the document structure now, and only the retained metadata below.
+    # Raw model streams and native events can dwarf the stored trajectory.
+    extras = {id(target["extra"]): target["extra"] for _, target, _ in _positions(document)
+              if target.get("extra") is not None}
+    document = deepcopy(document, extras)
     resolve = _resolver(directory) if directory is not None else None
     context = {"records": _records(document),
                "exists": (lambda name: resolve(name) is not None) if resolve else (lambda name: False)}
@@ -270,16 +344,27 @@ def slim(document, directory=None):
                 if name in stored:
                     raise ValueError(f"{position}.extra.abb.{name} is produced by two storage rules")
                 stored[name] = entry
+        delivery = extra["abb"].get("delivery")
+        if delivery is not None:
+            stored["issues"] = delivery.get("issues", []) + stored.get("issues", [])
+            stored.update({k: v for k, v in delivery.items() if k != "issues"})
+            for reduced, original in zip(stored["unassigned_records"], extra["abb"]["unassigned_records"]):
+                if original.get("outputs") is not None:
+                    from .contracts import text
+                    reduced["content"] = text(original["outputs"])
         if stored:
-            target["extra"] = {"abb": stored}
+            target["extra"] = {"abb": deepcopy(stored)}
         else:
             del target["extra"]
+    for owner in evidence_owners(document):
+        owner["evidence"] = compact_pointers(owner["evidence"])
     return document
 
 
 def _all_pointers(node):
     if isinstance(node, dict):
-        if set(node) == {"file", "line"} and isinstance(node["file"], str):
+        if isinstance(node.get("file"), str) and (set(node) == {"file", "line"} or
+                ("line_start" in node or "line_end" in node) and set(node) <= {"file", "line_start", "line_end"}):
             yield node
             return
         for value in node.values():
@@ -303,21 +388,26 @@ def check_pointers(document, directory):
             path = resolve(pointer["file"])
             if path is None or not path.is_file():
                 raise ValueError(f"{position} points to a missing evidence file: {pointer['file']}")
-            if pointer["line"] is None:
+            line = pointer["line"] if "line" in pointer else _bounds(pointer)[1]
+            if line is None:
                 continue
             if path not in lines:
                 with path.open("rb") as stream:
                     lines[path] = sum(1 for _ in stream)
-            if not 1 <= pointer["line"] <= lines[path]:
-                raise ValueError(f"{position} points past the end of {pointer['file']}: line {pointer['line']}")
+            if type(line) is not int or not 1 <= line <= lines[path]:
+                raise ValueError(f"{position} points past the end of {pointer['file']}: line {line}")
 
 
-def stored_document(document, directory):
+def stored_document(document, directory, *, media_root=None, secrets=None):
     """The validated stored form of a complete document built from ``directory``."""
     from harbor.models.trajectories import Trajectory
     stored = slim(document.to_json_dict() if hasattr(document, "to_json_dict") else document, directory)
     from .tool_sets import check_tool_sets
     check_tool_sets(stored)
-    check_pointers(stored, directory)
+    if directory is not None:
+        check_pointers(stored, directory)
+    if media_root is not None:
+        from .media import externalize_media
+        externalize_media(stored, media_root, secrets=secrets)
     Trajectory.model_validate(stored)
     return stored

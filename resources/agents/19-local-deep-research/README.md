@@ -32,7 +32,7 @@ request context ("Database access attempted from background thread").
 ## Environment
 
 - Model: the standard ABB target-model variables (`OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`,
-  `OPENROUTER_MODEL`). Any OpenAI-compatible chat model with tool calling works.
+  `ABB_AGENT_RUN_MODEL`). Any OpenAI-compatible chat model with tool calling works.
 - Optional tool credential: `TAVILY_API_KEY` (`optional_secret_env_keys`) adds the Tavily engine.
 
 ## Web tools and egress

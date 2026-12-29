@@ -21,10 +21,11 @@ class CommandFeature:
     configure: ParserConfigurator
     execute: CommandHandler
     default: bool = False
+    aliases: tuple[str, ...] = ()
 
     def register(self, subparsers: _SubParsersAction[ArgumentParser]) -> None:
         parser = subparsers.add_parser(
-            self.name,
+            self.name, aliases=list(self.aliases),
             help=self.help,
             description=self.description,
         )

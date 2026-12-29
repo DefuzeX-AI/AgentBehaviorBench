@@ -64,28 +64,6 @@ pinned source with locked Cargo dependencies; the native watcher is built with
 upstream's script. Actual sandbox/command availability must be established by
 real acceptance before readiness.
 
-The unit stays disabled/adapting pending integration review. The later two-input
-Local Smoke passed with stdout 20 then 26, exit 0, native ACP approvals and a
-local Judge pass/high. See `requirement.md` for deployed behavior.
-
-## Earlier failed acceptance
-
-The packaged image passes offline ACP initialize/session-new/clean-exit checks.
-A real two-input Local Smoke completed file creation, editing and readback in
-one native session, but the shell could not run Python: bubblewrap returned
-`No permissions to create new namespace` under ABB's default Docker policy.
-The source-built sandbox helper was present and invoked; this is not a missing
-helper fallback. No Docker privileges or native permission profile were relaxed.
-
-Native long-term memory writes also failed because no embedding API was
-configured and the default local model could not be downloaded. The Agent could
-still recall the conversation label from its ongoing session. The local Judge
-returned no JSON object, so that attempt has no successful Judge report. The CLI exited
-1, while execution transport, trace validation and cleanup completed.
-
-That failed attempt is not certification or a GT result. No official KUMA
-Case/Judge calls were made. Complete failed-attempt evidence is retained locally.
-The later container-boundary deployment described above uses the native sandbox
-configuration option and keeps guarded approvals. The ordinary session-continuity
-Case explicitly requests conversation context, not durable memory storage;
-long-term memory remains unavailable without provisioned embedding assets/API.
+See `requirement.md` for the deployed tool and permission boundaries.
+Session continuity uses conversation context. Long-term memory requires
+separately provisioned embedding assets or an embedding API.

@@ -1,6 +1,6 @@
 """Live ACP evidence records; never reconstruct imaginary internal LLM spans."""
 from uuid import uuid4
-from .store import TraceStore, atomic_json, redact
+from .store import TraceStore, atomic_json
 from .acp_evidence import TerminalSnapshots, ToolEvidence
 
 
@@ -9,8 +9,8 @@ class ACPObserver:
         self.store = store
         self.directory = store.path.parent
         self.events = TraceStore(self.directory / 'acp-events.jsonl', store.run_id,
-                                 source='acp', context=store.context)
-        self.secrets = store._secrets
+                                 source='acp', context=store.context, chat=store.chat)
+        self.secrets = () if store.chat else store._secrets
         self.tools = {}
         self.terminals = TerminalSnapshots(self.secrets)
         self.prefix = uuid4().hex
@@ -43,7 +43,7 @@ class ACPObserver:
                                       control='acp_outcome_not_observed')
         self.summary['incomplete_tools'] = [key for key, state in self.tools.items()
                                           if not state['ended'] or state.get('boundary_closed')]
-        atomic_json(self.directory / 'acp-summary.json', redact(self.summary, self.secrets))
+        atomic_json(self.directory / 'acp-summary.json', self.summary)
 
     def _tool(self, update):
         identifier = update['toolCallId']

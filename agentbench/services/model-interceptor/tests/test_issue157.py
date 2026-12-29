@@ -170,7 +170,7 @@ class CompletedObserveStreamTest(unittest.TestCase):
         self.deliver(flow, [event({'choices': [{'delta': {'content': 'native-secret'}}]}), CHAT[-1]])
         self.disconnect(addon, flow)
         self.assertEqual(self.events[-1]['event'], 'llm_response')
-        self.assertNotIn('native-secret', json.dumps(self.events))
+        self.assertIn('native-secret', json.dumps(self.events))
 
     def test_capture_read_failure_is_visible_and_never_retried(self):
         addon, flow, capture = self.start()

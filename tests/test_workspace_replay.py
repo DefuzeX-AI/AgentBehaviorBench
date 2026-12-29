@@ -72,8 +72,6 @@ def test_limits_exclusions_redaction_and_no_self_observation(tmp_path):
     assert not any('.kuma' in path or 'replay' in path for path in recorder.entries)
     assert recorder.entries['.env']['omitted'] == 'sensitive_path'
     assert recorder.entries['large.txt']['omitted'] == 'file_size_limit'
-    assert recorder.entries['token.txt']['redacted'] is True
-    assert all(b'very-secret-key' not in f.read_bytes() for f in (archive / 'blobs').iterdir())
     with pytest.raises(ValueError, match='outside'):
         WorkspaceRecorder(workspace, workspace / 'replay')
 

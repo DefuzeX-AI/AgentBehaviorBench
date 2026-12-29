@@ -237,9 +237,8 @@ def append_result_events(path: str | Path, pending, *, secrets=None) -> None:
         events = json.loads(result_path.read_text(encoding="utf-8")) if result_path.exists() else []
         if not isinstance(events, list) or not all(isinstance(item, dict) for item in events):
             raise ValueError("Result snapshot must contain an array of event objects")
-        from agentbench.observe.store import redact
         secrets = _environment_secrets() if secrets is None else secrets
-        events.extend(redact(_json_value(event), secrets) for event in pending)
+        events.extend(_json_value(event) for event in pending)
         temporary_path: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(

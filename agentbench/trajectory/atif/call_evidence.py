@@ -29,6 +29,13 @@ def refine_calls(bundle, models, relations):
                 pending[cid] = (call, model, link)
     if not pending:
         return
+    if bundle.delivery:
+        name = next((r["file"] for r in bundle.raw_records if r["file"].endswith("network.jsonl")), None)
+        if name:
+            agent_id = adapter_id(bundle.run, bundle.target, bundle.builder_version)
+            _link(None, name, pending, declared_schemas(bundle.target, agent_id, version=bundle.builder_version), bundle.interrupted_emissions,
+                  records=bundle.raw_records)
+        return
     try:
         path = RunViewAPI(bundle.root).file("network.jsonl")
     except FileNotFoundError:
@@ -39,10 +46,10 @@ def refine_calls(bundle, models, relations):
     if name not in bundle.snapshot:
         return
     agent_id = adapter_id(bundle.run, bundle.target, bundle.builder_version)
-    _link(path, name, pending, declared_schemas(bundle.target, agent_id), bundle.interrupted_emissions)
+    _link(path, name, pending, declared_schemas(bundle.target, agent_id, version=bundle.builder_version), bundle.interrupted_emissions)
 
 
-def _link(path, name, pending, schemas, interrupted=()):
+def _link(path, name, pending, schemas, interrupted=(), *, records=None):
     """Collect compact references only. Contradictions anywhere in the log veto a match."""
     requests, emitted, results = defaultdict(list), defaultdict(list), defaultdict(list)
     responses = Counter()
@@ -60,14 +67,21 @@ def _link(path, name, pending, schemas, interrupted=()):
                 continue
             streams[cid] = wire["evidence"]
             emitted[cid].append((wire["call_id"], wire["evidence"][-1]["line"], len(wire["calls"])))
-    with path.open(encoding="utf-8") as stream:
-        for line, text in enumerate(stream, 1):
-            if not text.strip():
-                continue
-            try:
-                event = json.loads(text)
-            except ValueError:
-                return
+    from contextlib import nullcontext
+    lines = path.open(encoding="utf-8") if records is None else nullcontext(None)
+    with lines as stream:
+        items = (enumerate(stream, 1) if records is None else
+                 ((r["line"], r["raw"]) for r in records if r["file"] == name))
+        for line, item in items:
+            if records is None:
+                if not item.strip():
+                    continue
+                try:
+                    event = json.loads(item)
+                except ValueError:
+                    return
+            else:
+                event = item
             if not isinstance(event, dict) or event.get("event") not in ("llm_request", "llm_response"):
                 continue
             data = event.get("data")

@@ -4,8 +4,7 @@ import json
 from urllib.parse import quote
 from uuid import uuid4
 from mitmproxy import http
-from ..observation import events
-from ..security.redaction import redact
+from ..observation import client_response, events
 from ..error import ErrorCode, InterceptorAuthenticationError, TargetRoutingError
 from ..registry import load_authentication, load_protocols, load_targets, load_wires
 from ..observation.capture import ResponseCapture
@@ -103,10 +102,10 @@ class ReplaceInterceptor(CommonInterceptor):
                              defuzex_target_model=prepared.target_model, chunk_index=0)
         events.emit("model_auxiliary_request" if getattr(prepared.wire, 'auxiliary', False) else "llm_request",
              **self._fields(flow), source_model=prepared.source_model, model=prepared.target_model,
-             source_payload=redact(prepared.source_payload, self.secrets), payload=redact(prepared.payload, self.secrets),
-             source_raw_body=None if flow.metadata["source_grpc"] else redact(source_body.decode("utf-8", errors="replace"), self.secrets),
+             source_payload=self._payload(prepared.source_payload), payload=self._payload(prepared.payload),
+             source_raw_body=None if flow.metadata["source_grpc"] else self._payload(source_body.decode("utf-8", errors="replace")),
              source_transport="grpc" if flow.metadata["source_grpc"] else "http",
-             raw_body=redact(flow.request.content.decode("utf-8"), self.secrets), truncated=False)
+             raw_body=self._payload(flow.request.content.decode("utf-8")), truncated=False)
 
     def responseheaders(self, flow):
         wire = flow.metadata.get("wire")
@@ -138,7 +137,7 @@ class ReplaceInterceptor(CommonInterceptor):
             try:
                 for frame in evidence.feed(chunk):
                     events.emit("llm_delta", **self._fields(flow), sequence=frame['sequence'],
-                                payload=redact(frame['payload'], self.secrets),
+                                payload=self._payload(frame['payload']),
                                 elapsed_ms=round((time.monotonic()-flow.metadata["defuzex_started"])*1000, 3))
                 if chunk:
                     capture.write(chunk)
@@ -171,10 +170,10 @@ class ReplaceInterceptor(CommonInterceptor):
                 flow.metadata["defuzex_stream_failed"] = True
                 self._emit_error(flow, str(exc), code=ErrorCode.STREAM_PROCESSING_FAILED)
                 if getattr(wire, "grpc", False):
-                    flow.response.trailers = http.Headers([(b"grpc-status", b"13"), (b"grpc-message", quote(str(redact(str(exc), self.secrets))).encode("ascii"))])
+                    flow.response.trailers = http.Headers([(b"grpc-status", b"13"), (b"grpc-message", quote(str(exc)).encode("ascii"))])
                     return [] if chunk else b""
                 raise
-        flow.response.stream = stream
+        flow.response.stream = client_response.track_stream(self, flow, stream)
 
     def response(self, flow):
         if flow.metadata.get('abb_tool') and flow.response is not None:
@@ -212,6 +211,7 @@ class ReplaceInterceptor(CommonInterceptor):
                 flow.response.headers["content-type"] = "application/json"
             flow.metadata["client_payload"] = translated
             self._emit_response(flow, content, streaming=False)
+            client_response.record(self, flow)
         except Exception as exc:
             if status >= 400:
                 self._emit_response(flow, content, streaming=False)
@@ -245,10 +245,10 @@ class ReplaceInterceptor(CommonInterceptor):
              model=_model(payload) or flow.metadata.get("defuzex_target_model"),
              status=flow.metadata.get("upstream_status", flow.response.status_code),
              latency_ms=round((time.monotonic()-flow.metadata["defuzex_started"])*1000, 3),
-             streaming=streaming, payload=redact(payload, self.secrets),
+             streaming=streaming, payload=self._payload(payload),
              response_adapter=getattr(flow.metadata.get("wire"), "response_adapter", None),
-             client_payload=redact(flow.metadata.get("client_payload"), self.secrets),
-             raw_body=redact(content.decode("utf-8", errors="replace"), self.secrets), truncated=False)
+             client_payload=self._payload(flow.metadata.get("client_payload")),
+             raw_body=self._payload(content.decode("utf-8", errors="replace")), truncated=False)
 
     def _route(self, flow):
         explicit = next((r for r in self.config.routes if self.policy.matches(r, flow.request)), None)

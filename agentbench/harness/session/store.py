@@ -7,7 +7,6 @@ from pathlib import Path
 import threading
 from uuid import uuid4
 
-from agentbench.observe.store import redact
 
 from .atomic import atomic_json
 from .layout import CURRENT_LAYOUT, is_managed
@@ -149,9 +148,9 @@ class SuiteStore:
             index = value.get('case_index')
             if index is not None and (type(index) is not int or not 0 <= index < agent['case_count']):
                 raise ValueError('Event Case index is outside the planned selection')
-        value = redact({'event_id': uuid4().hex, 'timestamp': datetime.now(timezone.utc).isoformat(),
+        value = ({'event_id': uuid4().hex, 'timestamp': datetime.now(timezone.utc).isoformat(),
                         'source': 'abb', **value, 'schema': EVENT_SCHEMA,
-                        'suite_id': self.suite_id, 'sequence': len(self._events) + 1}, self._secrets)
+                        'suite_id': self.suite_id, 'sequence': len(self._events) + 1})
         updated_plan = extend_plan(self._plan, value)
         pending = [*self._events, value]
         from .event_refs import retain_event

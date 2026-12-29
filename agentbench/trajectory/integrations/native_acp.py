@@ -5,7 +5,10 @@ from agentbench.observe.tool_links import compatible
 from ..evidence import TRACE
 from ..evidence.clock import clock
 from . import bitterbot, bub, goose, home_generative, pi_go, qwenpaw, synergy, takt, tau, whip, zeroclaw
+from . import decode_json
+from .openinference import langchain_js_errors
 from .receipts import same
+from .span_receipts import corroborated
 
 
 # The builder version only controls historical replay. Upstream updates
@@ -27,14 +30,38 @@ _ADAPTERS = {
 
 def prepare_native(agent_id, source, exported):
     entry = _ADAPTERS.get(agent_id)
-    if not entry or source.builder_version < entry[0]:
+    adapter = entry[1] if entry and source.builder_version >= entry[0] else None
+    check_chains = source.builder_version >= 34 and source.name == "acp_otel" and source.network
+    if not adapter and not check_chains:
         return exported
-    _, adapter = entry
     if source.builder_version == 17 and source.name != ("tau_acp" if adapter is tau else "acp_otel"):
         return exported
     items = list(exported)
-    adapter.prepare(source, items)
+    if adapter:
+        adapter.prepare(source, items)
+    if check_chains:
+        _bind_chain_errors(source.network, items)
     return items
+
+
+def _bind_chain_errors(network, items):
+    """Only bind a parent receipt corroborated by both sides of the model exchange."""
+    candidates, results = [], {}
+    for tool, parent, message in langchain_js_errors(items):
+        if compatible(tool, parent):
+            candidates.append((tool, message["tool_call_id"], message["name"]))
+            results[tool["trace_id"], tool["span_id"]] = parent, message
+    if not candidates:
+        return
+    claimed = {s["tool_call_id"] for s in items if isinstance(s.get("tool_call_id"), str)}
+    for tool, call, receipt in corroborated(network, candidates):
+        parent, message = results[tool["trace_id"], tool["span_id"]]
+        attrs = tool["attributes"]
+        arguments = decode_json(attrs.get("gen_ai.tool.call.arguments", attrs.get("input.value")))
+        if (call["id"] not in claimed and same(arguments, call["arguments"])
+                and same(message["content"], receipt["value"])):
+            tool.update(tool_call_id=call["id"], tool_message=message, action_args=arguments,
+                        action_ref={k: parent["ref"][k] for k in ("file", "line")})
 
 
 def model_pairs(spans, network, matches):
