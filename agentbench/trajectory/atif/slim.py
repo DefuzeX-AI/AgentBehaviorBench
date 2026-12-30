@@ -20,6 +20,8 @@ unlisted key fails the export, so storing new data is a deliberate decision.
 from copy import deepcopy
 from functools import cache
 
+from agentbench.trajectory.integrations.vibe_blog import prompt_adapter
+
 
 def compact_pointers(refs):
     """Coalesce adjacent ascending lines only. Do not reorder evidence."""
@@ -63,6 +65,8 @@ def evidence_owners(document):
         abb = (target.get("extra") or {}).get("abb") or {}
         if isinstance(abb.get("evidence"), list):
             yield abb
+        if position == "step":
+            yield from abb.get("acp_deliveries", ())
         if position == "trajectory":
             for key in ("issues", "delegation_facts", "unassigned_records", "unassigned_model_calls",
                         "failed_tool_requests", "pending_requests", "failed_requests", "span_links",
@@ -93,6 +97,10 @@ def drop(key, value, context):
 
 def as_pointers(key, value, context):
     return {key: pointers(value)}
+
+
+def acp_deliveries(key, value, context):
+    return {key: [{**item, "evidence": pointers(item["evidence"])} for item in value]}
 
 
 def _present(**values):
@@ -225,6 +233,7 @@ STEP = {
     "invocation": invocation,
     "execution_start": execution_start,
     "evidence": as_pointers,
+    "acp_deliveries": acp_deliveries, # matched client presentations of the model text
     "kind": keep,
     "association": keep,
     "turn_evidence": keep,
@@ -358,6 +367,10 @@ def slim(document, directory=None):
             del target["extra"]
     for owner in evidence_owners(document):
         owner["evidence"] = compact_pointers(owner["evidence"])
+    version = document.get("extra", {}).get("abb", {}).get("provenance", {}).get("builder_version", 0)
+    adapt = prompt_adapter(document.get("agent", {}).get("name"), version)
+    if adapt:
+        adapt(document)
     return document
 
 

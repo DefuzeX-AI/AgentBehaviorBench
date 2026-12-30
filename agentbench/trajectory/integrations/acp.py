@@ -1,11 +1,21 @@
-"""Select the ACP tool ID protocol once per attempt from frozen evidence."""
+"""ACP protocol conventions selected from frozen evidence."""
 from collections.abc import Callable
 from dataclasses import dataclass, field
+import re
 
 from . import sgr, whip
 from .llxprt import history_alias_decoder
 from .receipts import PROJECTIONS, receipt_decoder
 from .tool_receipts import REPORTS, execution_decoder
+
+
+def completion_footer(agent_id, text):
+    """AutoDev appends this runtime status to its streamed answer."""
+    if agent_id == "autodev":
+        match = re.search(r"\r?\nTask completed in [0-9]+ms using [0-9]+ tools?\.(?:\r?\n)?\Z", text)
+        if match:
+            return match.group()
+    return ""
 
 
 @dataclass(frozen=True)

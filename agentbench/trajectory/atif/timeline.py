@@ -38,14 +38,23 @@ def root_sessions(bundle):
     return sessions - {None}
 
 
-def unclaimed_replies(bundle):
+def unclaimed_replies(bundle, rows, starts):
     """Reply text of the root session that no model record carries."""
     sessions = root_sessions(bundle)
     claimed = {(ref["file"], ref["line"]) for model in bundle.models if ACP in model.get("sources", ())
                for ref in model["evidence"]}
-    return [segment for segment in reply_segments(bundle.native_events)
-            if (not sessions or segment["session"] in sessions)
-            and (segment["evidence"][0]["file"], segment["evidence"][0]["line"]) not in claimed]
+    align = bundle.builder_version >= 36
+    segments = reply_segments(bundle.native_events, with_chunks=align)
+    remaining = []
+    for number, segment in enumerate(segments):
+        ref = segment["evidence"][0]
+        if (not sessions or segment["session"] in sessions) and (ref["file"], ref["line"]) not in claimed:
+            segment["number"] = number
+            remaining.append(segment)
+    if align and remaining:
+        from .sources.acp_replies import project_replies
+        return project_replies(bundle, rows, starts, remaining)
+    return remaining
 
 
 def timeline_steps(bundle, rows, issues):
@@ -57,7 +66,7 @@ def timeline_steps(bundle, rows, issues):
     entries = []
     for position, (when, rid, step) in enumerate(sorted(rows, key=lambda row: row[:2])):
         entries.append(((when[1], 1, position) if when[0] == 0 else None, step))
-    for number, segment in enumerate(unclaimed_replies(bundle)):
+    for number, segment in enumerate(unclaimed_replies(bundle, rows, starts)):
         when = segment["clock"]
         entries.append(((when["unix_nano"], 1, len(rows) + number) if when else None,
                         Step(step_id=1, source="agent", message=segment["text"],

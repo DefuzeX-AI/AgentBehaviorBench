@@ -56,6 +56,43 @@ the Python modules under `trajectory/`, including the shared readers and decoder
 See [Automatic derivation](../../docs/ATIF-Experiment.md#automatic-derivation)
 and [Stored form](../../docs/ATIF-Experiment.md#stored-form).
 
+## Vibe-Blog prompt references in builder v37
+
+Vibe-Blog passes drafts to several writing and review calls. Its adapter
+in `integrations/vibe_blog.py` runs in the shared stored projection for
+live snapshots and offline exports. It processes user-role text in the
+model input deltas of Agent steps, pending requests and unattributed
+calls. Recorded user turns, responses, tool arguments and results keep
+their existing representation.
+
+The adapter splits Markdown at headings and paragraph boundaries and
+groups passages that always occur together. A passage of at least 200
+characters shared by two or more prompts appears once in
+`extra.abb.prompt_blocks`. The corresponding delta has `content_parts`
+in reading order. Concatenate the literal strings and look up each
+`{"prompt_ref":"P1"}` in that snapshot's table, or call
+`resolve_prompt(document, entry)`. Unshared prompts keep `content`.
+References are local to each snapshot. The live Judge's original
+request and candidate response are unchanged.
+
+## ACP reply presentation in builder v36
+
+On the merged root timeline, a single model answer can span several ACP
+notifications, and a client can add its own output to the same stream.
+After ownership resolution, `atif/sources/acp_replies.py` checks unclaimed
+text inside one prompt and session. It links a unique, verbatim model
+message at chunk boundaries to its existing step. The original model text,
+call count, tools and raw events are unchanged. Ambiguous or edited text
+stays visible. This projection does not establish model or tool success.
+
+For these links, `extra.abb.acp_deliveries` holds the delivery time and
+evidence pointers. AutoDev's completion footer is stored verbatim as
+`status`. Open Interpreter's completed-item echo is marked `repeated`.
+Other client-only text, including command output and errors, keeps its
+own timestamped ACP step. Older builder versions retain the earlier
+projection. When reconverting annotated runs, remap marks using source
+evidence because step numbers can change.
+
 ## WebQA execution receipts in builder v35
 
 Match the tool name against the sending request's inventory when available.

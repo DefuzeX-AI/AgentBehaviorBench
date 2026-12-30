@@ -70,7 +70,7 @@ def converter_sources():
 def provenance(bundle):
     architecture = bundle.target.get("architecture") or {}
     return {
-        "schema_version": SCHEMA_VERSION, "builder_version": BUILDER_VERSION,
+        "schema_version": SCHEMA_VERSION, "builder_version": bundle.builder_version or BUILDER_VERSION,
         "harbor": official_dependency(), "sources": bundle.snapshot,
         "converter_sources": converter_sources(),
         "run_id": bundle.run.get("run_id"),

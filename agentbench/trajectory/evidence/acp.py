@@ -90,12 +90,14 @@ def acp_tool(session, call_id, events, *, version=BUILDER_VERSION):
             "sources": [ACP], "clock": clock(first.get("timestamp"))}
 
 
-def reply_segments(native, *, include_whitespace=False):
+def reply_segments(native, *, include_whitespace=False, with_chunks=False):
     """Text each session sent over ACP, cut where a tool call or a prompt boundary interrupts it."""
     segments, current = [], {}
+    prompt = None
     for event in native:
         name, data = event.get("event"), event.get("data") or {}
         if name in ("prompt_started", "prompt_completed", "failure"):
+            prompt = event if name == "prompt_started" else None
             current.clear()
             continue
         if name != "session_update" or not event.get("evidence"):
@@ -109,9 +111,15 @@ def reply_segments(native, *, include_whitespace=False):
         if kind != "agent_message_chunk" or content.get("type") != "text" or not isinstance(content.get("text"), str):
             continue
         if session not in current:
-            current[session] = {"session": session, "text": "", "evidence": [], "clock": clock(event.get("timestamp")),
+            current[session] = {"session": session, "parts": [], "evidence": [], "clock": clock(event.get("timestamp")),
                                 "scope": {key: data.get(key) for key in ("input_id", "invocation_id")}}
+            if with_chunks:
+                current[session].update(prompt=prompt, chunks=[])
             segments.append(current[session])
-        current[session]["text"] += content["text"]
+        if with_chunks:
+            current[session]["chunks"].append(event)
+        current[session]["parts"].append(content["text"])
         current[session]["evidence"].extend(event["evidence"])
+    for segment in segments:
+        segment["text"] = "".join(segment.pop("parts"))
     return segments if include_whitespace else [segment for segment in segments if segment["text"].strip()]
