@@ -36,7 +36,8 @@ def configure_parser(parser):
                         help="Enable paid OpenRouter replay review using ABB_REPLAY_JUDGE_MODEL "
                         "(defaults to ABB_AGENT_RUN_MODEL).")
     parser.add_argument("--judge-model", metavar="PROVIDER/MODEL",
-                        help="Enable replay review and override the model for review and live generation.")
+                        help="Override the replay Judge. Live generation uses ABB_AGENT_RUN_MODEL "
+                        "when set, otherwise the Judge model.")
     parser.add_argument("--max-interventions", type=intervention_limit, default=argparse.SUPPRESS,
                         metavar="N|unlimited", help="Override ABB_REPLAY_MAX_INTERVENTIONS for this case "
                         "(default: 1 with review). Zero disables review.")
@@ -127,6 +128,7 @@ def _execute(args, stack):
                 if not judge_model or not judge_model.strip():
                     raise ValueError("Set ABB_REPLAY_JUDGE_MODEL or ABB_AGENT_RUN_MODEL, or pass --judge-model")
                 replay = ReviewedReplay(replay_case, judge_model, environ.get("OPENROUTER_API_KEY"),
+                                        actor_model=environ.get("ABB_AGENT_RUN_MODEL"),
                                         max_interventions=limit)
         agent = stack.enter_context(chat_agent(record, registry, discover=args.registry is None))
         if replay_case is not None:

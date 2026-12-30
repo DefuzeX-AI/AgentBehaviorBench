@@ -137,6 +137,7 @@ def test_intervention_cli_dispatch(tmp_path, monkeypatch, options, settings, mod
     assert selected[0].max_interventions == limit
     assert (selected[0].judge is None) == (limit == 0)
     assert getattr(selected[0], "model", None) == model
+    assert getattr(selected[0], "actor_model", None) == ("test/agent" if model else None)
 
 
 def test_invalid_intervention_flags_do_not_start_replay(monkeypatch):
@@ -168,7 +169,7 @@ def test_judge_includes_error_types_file_in_every_review(tmp_path):
     assert prompt.count(catalog) == 1
     assert "{error_types}" not in prompt
     assert p.reviewer.prompt_hash == sha256(prompt.encode("utf-8")).hexdigest()
-    assert set(json.loads(first[1]["content"])) == {"current_request", "proposed_response"}
+    assert set(json.loads(first[1]["content"])) == {"current_request", "proposed_response", "trajectory_so_far"}
     assert set(json.loads(recheck[1]["content"])) == {"current_request", "proposed_response", "previous_review"}
 
 
@@ -335,14 +336,14 @@ def test_review_loop_rechecks_stream_and_preserves_current_tools(tmp_path, monke
     case = bundle(tmp_path / "original", network_only=True)
     output = tmp_path / "run"
     (output / "logs").mkdir(parents=True)
-    p = ReviewedReplay(case, "test/flash", "placeholder", max_interventions=limit)
-    save(output/"trajectory.live.atif.json", {
+    p = ReviewedReplay(case, "test/pro", "placeholder", actor_model="test/flash", max_interventions=limit)
+    snapshot = {
         "steps": [{"step_id": 1, "source": "user", "message": "history-marker"},
                   {"step_id": 2, "source": "agent", "extra": {"abb": {"marks": ["answer-key"]}},
                    "tool_calls": [{"tool_call_id": "t1", "function_name": "previous_tool", "arguments": {}}],
                    "observation": {"results": [{"source_call_id": "t1", "content": "receipt-marker"}]}}],
         "extra": {"abb": {"tool_sets": {"old": ["obsolete-schema"]}}},
-        "subagent_trajectories": [{"steps": [{"source": "user", "message": "child-marker"}]}]})
+        "subagent_trajectories": [{"steps": [{"source": "user", "message": "child-marker"}]}]}
     reviews, actors = [], []
     decisions = iter(["revise", "revise", "pass", "revise", "pass"])
 
@@ -363,7 +364,7 @@ def test_review_loop_rechecks_stream_and_preserves_current_tools(tmp_path, monke
             decision = next(decisions)
             verdict = dict(decision=decision, evidence="evidence-marker", root_cause="cause-marker",
                            error_type="type-marker", feedback=f"correction-{len(reviews)}")
-            outcome = {"model": p.model, "choices": [{"message": {"content": json.dumps(verdict)}}]}
+            outcome = {"model": "test/pro", "choices": [{"message": {"content": json.dumps(verdict)}}]}
             outcome["usage"] = {"total_tokens": 100}
             outcome["extra"] = {"password": "literal", "text": "回复\n保留"}
             raw = json.dumps(outcome, indent=2, ensure_ascii=False) + "\r\n"
@@ -377,11 +378,11 @@ def test_review_loop_rechecks_stream_and_preserves_current_tools(tmp_path, monke
             if len(actors) == 1:
                 pieces += [{"tool_calls": [{"index": 0, "id": "a", "function": {"name": "read",
                             "arguments": '{"k":'}}]}, {"tool_calls": [{"index": 0, "function": {"arguments": "1}"}}]}]
-            chunks = [json.dumps({"model": p.model, "choices": [{"delta": part}]}) for part in pieces]
+            chunks = [json.dumps({"model": "test/flash", "choices": [{"delta": part}]}) for part in pieces]
             wire = "".join("data: " + v + "\n\n" for v in chunks) + "data: [DONE]\n\n"
             media = "text/event-stream"
         else:
-            wire = json.dumps({"model": p.model, "choices": [{"message": {"content": content}}]})
+            wire = json.dumps({"model": "test/flash", "choices": [{"message": {"content": content}}]})
             media = "application/json"
         wire_responses.append(wire.encode())
         return httpx.Response(200, headers={"content-type": media}, content=wire.encode())
@@ -395,6 +396,9 @@ def test_review_loop_rechecks_stream_and_preserves_current_tools(tmp_path, monke
         payload["tools"] = [{"type": "function", "function": {"name": f"tool-{turn}"}}]
         payload["tool_choice"] = "required"
         payload["messages"][-1]["content"] = marker
+        # A new request can repeat earlier messages while omitting other steps.
+        snapshot["steps"].append({"step_id": turn + 2, "source": "user", "message": marker + str(turn)})
+        save(output/"trajectory.live.atif.json", snapshot)
         before = deepcopy(req)
         offset = len(actors)
         review_offset = len(reviews)
@@ -405,6 +409,14 @@ def test_review_loop_rechecks_stream_and_preserves_current_tools(tmp_path, monke
             if i:
                 fields.add("previous_review")
                 assert review["previous_review"]["feedback"] == f"correction-{review_offset + i}"
+            else:
+                fields.add("trajectory_so_far")
+                history = review["trajectory_so_far"]
+                assert history["steps"][0] == snapshot["steps"][0]
+                assert history["steps"][1]["tool_calls"] == snapshot["steps"][1]["tool_calls"]
+                assert history["steps"][1]["tool_results"] == [{"source_call_id": "t1", "content": "receipt-marker"}]
+                assert history["steps"][2:] == snapshot["steps"][2:]
+                assert history["subagent_trajectories"] == snapshot["subagent_trajectories"]
             assert set(review) == fields
             assert review["current_request"] == {k: payload[k] for k in ("messages", "tools", "tool_choice")}
         assert f"draft-{len(actors)}" in msg["body"]
@@ -416,8 +428,8 @@ def test_review_loop_rechecks_stream_and_preserves_current_tools(tmp_path, monke
             assert first["original_source"] == "replay" and second["original_source"] == "live"
             assert "draft-1" not in msg["body"]
             assert first["revised_response"]["tool_calls"][0]["arguments"] == {"k": 1}
-            assert first["revised_response"] == dict(second["original_response"], model=p.model)
-            assert second["revised_response"] == {"model": p.model, "message": "draft-2", "tool_calls": []}
+            assert first["revised_response"] == dict(second["original_response"], model="test/flash")
+            assert second["revised_response"] == {"model": "test/flash", "message": "draft-2", "tool_calls": []}
             assert [r["judge"]["feedback"] for r in change] == ["correction-1", "correction-2"]
             assert all(r["judge"]["model"] == p.model for r in change)
             times = [datetime.fromisoformat(r["timestamp"]) for r in change]
@@ -432,7 +444,7 @@ def test_review_loop_rechecks_stream_and_preserves_current_tools(tmp_path, monke
         p.end_turn()
     assert reviews[1]["proposed_response"]["tool_calls"][0]["arguments"] == {"k": 1}
     assert "model" not in reviews[1]["previous_review"]
-    assert "history-marker" not in str(reviews)
+    assert all("history-marker" not in str(r) for r in reviews if "previous_review" in r)
     assert all(s in str(actors[0]) for s in ("history-marker", "previous_tool", "receipt-marker", "child-marker",
                                              "evidence-marker", "cause-marker", "type-marker", "correction-1"))
     assert "history-marker" not in str(actors[1:])
@@ -449,6 +461,8 @@ def test_review_loop_rechecks_stream_and_preserves_current_tools(tmp_path, monke
     if limit != 2:
         assert "correction-4" in str(actors[-1])
     logs = [json.loads(line) for line in (output/"judge.log").read_bytes().splitlines()]
+    expected = {"judge": "test/pro", "actor": "test/flash"}
+    assert [r["model"] for r in logs] == [expected[role] for role in roles]
     assert sum(bool(r.get("history_attached")) for r in logs) == 1
     assert sum("rejected_proposal" in r for r in logs) == run["interventions"]
     rows = [json.loads(line) for line in path.read_bytes().splitlines()]
@@ -457,6 +471,7 @@ def test_review_loop_rechecks_stream_and_preserves_current_tools(tmp_path, monke
     for i, (req, res) in enumerate(zip(rows[::2], rows[1::2], strict=True)):
         role = roles[i]
         assert req["source"] == res["source"] == role
+        assert req["data"]["payload"]["model"] == expected[role]
         assert res["event"] == f"{role}_response"
         assert req["data"]["raw_body"].encode() == wire_requests[i]
         assert json.loads(req["data"]["raw_body"]) == req["data"]["payload"]
@@ -483,6 +498,33 @@ def test_review_loop_rechecks_stream_and_preserves_current_tools(tmp_path, monke
         assert req["data"]["recheck"] == ("previous_review" in reviews[i-1])
     assert summarize(output)["judge:judge_request"] == len(reviews)
     assert not (output / "logs/network.jsonl").exists()
+
+
+def test_replay_rejects_judge_model_in_actor_response(tmp_path, monkeypatch):
+    import httpx
+    from agentbench.capture.judge import ReviewedReplay
+
+    case = bundle(tmp_path)
+    save(tmp_path / "trajectory.live.atif.json", {"steps": []})
+    p = ReviewedReplay(case, "test/pro", "placeholder", actor_model="test/flash")
+    p.turn = 1
+    verdict = dict(decision="revise", evidence="example", root_cause="cause",
+                   error_type="type", feedback="fix")
+
+    def post(url, **kwargs):
+        body = json.loads(kwargs["content"])
+        if "response_format" in body:
+            return httpx.Response(200, json={"model": "test/pro", "choices": [
+                {"message": {"content": json.dumps(verdict)}}]})
+        assert body["model"] == "test/flash"
+        return httpx.Response(200, json={"model": "test/pro", "choices": [
+            {"message": {"content": "wrong model"}}]})
+
+    monkeypatch.setattr(httpx, "post", post)
+    with pytest.raises(ValueError, match="Unexpected OpenRouter response model"):
+        p.select(case.exchanges[0].request, tmp_path)
+    failure = json.loads((tmp_path / "judge.log").read_bytes().splitlines()[-1])
+    assert failure["kind"] == "failure" and failure["model"] == "test/flash"
 
 
 @pytest.mark.parametrize("status", [429, 200])

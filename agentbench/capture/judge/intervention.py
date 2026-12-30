@@ -35,8 +35,10 @@ def _actor_request(view, decision, model, *, include_history):
 class ReviewedReplay(ReplayProvider):
     """Use the host key for review and post-intervention generation only."""
 
-    def __init__(self, case, model, token, *, max_interventions: int | None = 1):
-        if not token or not model or "/" not in model or any(x.isspace() for x in model):
+    def __init__(self, case, model, token, *, actor_model=None, max_interventions: int | None = 1):
+        actor_model = actor_model or model
+        if not token or any(not name or "/" not in name or any(x.isspace() for x in name)
+                            for name in (model, actor_model)):
             raise ValueError("Reviewed replay needs OPENROUTER_API_KEY and an OpenRouter model ID")
         if not all(e.request.get("source_transport") == "http"
                    and e.request.get("source_path", "").endswith("/chat/completions")
@@ -44,6 +46,7 @@ class ReviewedReplay(ReplayProvider):
             raise ValueError("Reviewed replay requires native HTTP Chat Completions requests")
         super().__init__(case, judge=self.inspect, live=self.execute, max_interventions=max_interventions)
         self.model = model
+        self.actor_model = actor_model
         self.reviewer = Reviewer(model)
         self._token = token
         self.review_id = 0
@@ -51,6 +54,7 @@ class ReviewedReplay(ReplayProvider):
 
     def select(self, request, directory):
         self.folder = directory
+        self._request_model = None
         self.started = time.monotonic()
         try:
             return super().select(request, directory)
@@ -59,7 +63,7 @@ class ReviewedReplay(ReplayProvider):
             raise
 
     def note(self, kind, **fields):
-        event = dict(kind=kind, turn=self.turn, position=len(self.records), model=self.model,
+        event = dict(kind=kind, turn=self.turn, position=len(self.records), model=self._request_model,
                      elapsed_s=round(time.monotonic() - self.started, 3), **fields)
         if self.records:
             event.update(call_id=self.records[-1]["call_id"], original_id=self.records[-1].get("original_id"))
@@ -91,22 +95,24 @@ class ReviewedReplay(ReplayProvider):
             raise ValueError(f"OpenRouter status {response.status_code}")
         return response
 
-    def _receipt(self, items):
+    @staticmethod
+    def _receipt(items, expected_model):
         if not items or any(item.get("error") for item in items):
             raise ValueError("Missing or failed completion")
         model = next((v["model"] for v in items if v.get("model")), None)
-        if model != self.model:
+        if model != expected_model:
             raise ValueError("Unexpected OpenRouter response model")
         return dict(usage=next((v["usage"] for v in reversed(items) if v.get("usage")), None),
                     response_model=model, provider=items[0].get("provider"), response_id=items[0].get("id"))
 
     def inspect(self, view):
+        self._request_model = self.model
         request = self.reviewer.request(view)
         self.review_id += 1
         trace = self._trace("judge", review_id=self.review_id, recheck=view.previous_decision is not None,
                             actor_id=self.actor_id if self.switched else None)
         result = self.send(request, trace=trace).json()
-        receipt = self._receipt([result])
+        receipt = self._receipt([result], request["model"])
         decision = self.reviewer.decision(result)
         if decision["decision"] == "revise":
             decision["model"] = receipt["response_model"]
@@ -118,8 +124,9 @@ class ReviewedReplay(ReplayProvider):
         return decision if decision["decision"] == "revise" else None
 
     def execute(self, view, decision):
+        self._request_model = self.actor_model
         include_history = decision is not None and self.intervention_count == 1
-        body = _actor_request(view, decision, self.model, include_history=include_history)
+        body = _actor_request(view, decision, self.actor_model, include_history=include_history)
         self.actor_id += 1
         trace = self._trace("actor", actor_id=self.actor_id, revision=decision is not None,
                             review_id=self.review_id if decision is not None else None)
@@ -133,7 +140,7 @@ class ReviewedReplay(ReplayProvider):
             items = [json.loads(line) for line in frames[:-1]]
         else:
             items = [json.loads(text)]
-        receipt = self._receipt(items)
+        receipt = self._receipt(items, body["model"])
         self.note("actor", revision=decision is not None, history_attached=include_history,
                   intervention=self.intervention_count if decision is not None else None, **receipt)
         return dict(status=200, body=text, content_type=media, model=receipt["response_model"])

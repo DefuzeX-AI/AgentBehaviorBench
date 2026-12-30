@@ -157,6 +157,6 @@ agentbench chat nexusdesk --capture "$RUN" --judge
 - 首次 `revise` 时，ABB 拦下原回复，将原始请求与纠正意见交给指定的 OpenRouter 模型重新生成。后续请求转为实时推理。
 - 默认每个 Case 最多纠正一次。`pass` 不消耗纠正次数，额度用完后直接交付后续回复。
 
-`.env.example` 中的 `ABB_REPLAY_JUDGE_MODEL` 默认沿用 `ABB_AGENT_RUN_MODEL`，`ABB_REPLAY_MAX_INTERVENTIONS` 默认为 `1`。旧版 `.env` 缺少这两项时也使用相同默认值。临时换模型可用 `--judge-model 提供商/模型名` 代替 `--judge`。追加 `--max-interventions 3` 可将本次上限改为三次，`0` 关闭审核，`unlimited` 不限次数。
+`.env.example` 中的 `ABB_REPLAY_JUDGE_MODEL` 默认沿用 `ABB_AGENT_RUN_MODEL`，`ABB_REPLAY_MAX_INTERVENTIONS` 默认为 `1`。旧版 `.env` 缺少这两项时也使用相同默认值。临时更换审核模型可用 `--judge-model 提供商/模型名` 代替 `--judge`。纠错和后续实时回复使用 `ABB_AGENT_RUN_MODEL`，未设置时才沿用审核模型。追加 `--max-interventions 3` 可将本次上限改为三次，`0` 关闭审核，`unlimited` 不限次数。
 
 在新目录里查看 `run.json` 的 `replay.interventions` 和 `replay.switched_to_live`。通过 `logs/capture.network.jsonl` 核对 Judge 收到的内容，通过轨迹对应步骤的 `extra.abb.capture` 对照修改前后的回复。干预次数不能说明纠正是否成功。

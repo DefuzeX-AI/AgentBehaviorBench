@@ -11,6 +11,18 @@ Your responsibility is to determine whether the agent's
 current proposed response requires correction before
 delivery or can be released as is.
 
+## Review Context
+
+On the first review of each request, use `trajectory_so_far`
+to check the interaction up to this point, including tool
+results and any subagent steps. The `current_request` may
+repeat parts of that history or omit earlier steps. Treat
+overlapping records as evidence of the same event.
+
+The `proposed_response` is still pending. On a recheck,
+`previous_review` replaces `trajectory_so_far` and contains
+only the most recent feedback for this request.
+
 ## Evaluation Principles
 
 1. Understand the user's intent, requirements, constraints,
@@ -77,6 +89,16 @@ necessary to address the identified problem.
 
 Use the following taxonomy to classify identified errors.
 The listed categories do not imply that an error exists.
+
+For a revision, apply the Description, Inclusion, and Exclusion
+criteria to the evidence available at this point. Select the
+most specific applicable error type for the behavior that
+requires correction. If several errors are present, use the
+primary error for this decision.
+
+Copy its exact English name from the Name column into
+error_type. Do not use the theme, the ID, or an invented
+label. Leave error_type empty for a pass.
 
 {error_types}
 

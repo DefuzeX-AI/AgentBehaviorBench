@@ -388,7 +388,7 @@ and the proposed response to OpenRouter and incurs charges.
 
 The CLI supports native HTTP Chat Completions here. Use `--judge` to select
 `ABB_REPLAY_JUDGE_MODEL` (defaults to `ABB_AGENT_RUN_MODEL`) or `--judge-model PROVIDER/MODEL`
-to select a model for one run. Omit both flags for offline replay.
+to select the Judge for one run. Omit both flags for offline replay.
 `ABB_REPLAY_MAX_INTERVENTIONS` defaults to 1 and applies across all turns
 and model calls in a case. Override it with `--max-interventions` on the CLI.
 
@@ -398,17 +398,22 @@ and model calls in a case. Override it with `--max-interventions` on the CLI.
 | Positive integer | Spend one intervention per `revise`. A `pass` costs no intervention. |
 | `unlimited` | Keep reviewing until a candidate passes, within the request deadline. |
 
-Positive and unlimited CLI limits require `--judge` or `--judge-model`. Review
-and live generation both use that model. A `pass` releases the candidate.
+Positive and unlimited CLI limits require `--judge` or `--judge-model`.
+The Judge reviews each candidate. Corrections and subsequent live replies use
+`ABB_AGENT_RUN_MODEL`, falling back to the Judge only if no execution model is set.
+A `pass` releases the candidate.
 The first `revise` permanently switches to live generation. The replacement
 is reviewed again before delivery while budget remains, including across
 multiple corrections to the same call. On exhaustion the latest replacement
 is released without another review. Later calls go directly to the live model.
 Each review and generation is a separate billable request.
 
-The Judge receives the current messages, tools, tool choice and proposed
-response. It gets no separate trajectory. A recheck adds only the immediately
-preceding review of the same request.
+On the first review of each model request, the Judge receives the visible
+live ATIF history in `trajectory_so_far`, including tool calls, results and
+subagent steps. ABB also sends the current request and proposed response,
+even when the request repeats earlier messages. A recheck of the same
+request replaces the history with `previous_review`, the immediately
+preceding review. The next model request uses a fresh live snapshot.
 
 The Judge uses one system prompt for the whole run. ABB replaces
 `{error_types}` in `prompt.md` with the contents of `error_types.md` in

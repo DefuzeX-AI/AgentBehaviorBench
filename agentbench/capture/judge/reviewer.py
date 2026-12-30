@@ -1,4 +1,4 @@
-"""Build a judgment from the current request and a proposed reply."""
+"""Build a review from the live trajectory, current request and proposed reply."""
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -57,10 +57,12 @@ class Reviewer:
             proposal["usage"] = {k: v for k, v in usage.items() if k not in _BILLING_FIELDS}
         evidence = {"current_request": {k: view.request[k] for k in fields if k in view.request},
                     "proposed_response": proposal}
-        if view.previous_decision is not None:
+        if view.previous_decision is None:
+            evidence["trajectory_so_far"] = visible_history(view.trajectory)
+        else:
             # Keep the provider receipt out of the model's five-field review.
             evidence["previous_review"] = {k: v for k, v in view.previous_decision.items() if k != "model"}
-        return dict(model=self.model, stream=False, reasoning={"effort": "none"}, max_tokens=768,
+        return dict(model=self.model, stream=False,
                     response_format={"type": "json_object"},
                     messages=[{"role": "system", "content": self.prompt},
                               {"role": "user", "content": encode(evidence)}])
